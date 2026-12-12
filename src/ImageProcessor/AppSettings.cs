@@ -15,6 +15,9 @@ public sealed class AppSettings
     /// <summary>Images with a sharpness score below this are flagged as blurry.</summary>
     public double BlurThreshold { get; set; } = BlurDetector.DefaultThreshold;
 
+    /// <summary>Root folder that "Move Remaining Files to Upload Folder" sorts files into, by year and month.</summary>
+    public string UploadFolder { get; set; } = @"C:\Photos_Ready_To_Upload";
+
     public static AppSettings Load()
     {
         try

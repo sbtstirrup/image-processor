@@ -1,0 +1,102 @@
+using System.Globalization;
+using System.Text.Json;
+using ImageProcessor.Imaging;
+using ImageProcessor.Scanning;
+using Windows.Storage;
+
+namespace ImageProcessor.Organising;
+
+/// <summary>
+/// Finds when a photo or video was taken. Tries, in order: EXIF DateTimeOriginal
+/// (JPEG), a Google Takeout JSON sidecar next to the file, then the Windows
+/// property system (image DateTaken, video DateEncoded). File timestamps are
+/// deliberately not used: an export sets them to the export time.
+/// </summary>
+public static class CaptureDate
+{
+    /// <summary>Google Takeout sidecar name suffixes, including the truncated variants it produces for long names.</summary>
+    public static readonly string[] SidecarSuffixes = [".supplemental-metadata.json", ".supplemental-metadat.json", ".suppl.json", ".json"];
+
+    /// <summary>Windows reports a missing date as 1601-01-01 (a zero FILETIME); anything before photography is treated as absent.</summary>
+    private const int EarliestPlausibleYear = 1900;
+
+    public static async Task<DateTime?> GetAsync(ImageFile file)
+    {
+        if (!file.IsVideo)
+        {
+            if (ParseExif(ExifReader.Read(file.Path)?.DateTimeOriginal) is { } exif)
+            {
+                return exif;
+            }
+        }
+
+        if (ReadSidecar(file.Path) is { } sidecar)
+        {
+            return sidecar;
+        }
+
+        return await ReadWindowsPropertyAsync(file);
+    }
+
+    /// <summary>EXIF dates look like "2018:04:20 16:47:21".</summary>
+    public static DateTime? ParseExif(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return null;
+        }
+        return DateTime.TryParseExact(text.Trim(), "yyyy:MM:dd HH:mm:ss", CultureInfo.InvariantCulture, DateTimeStyles.AssumeLocal, out var date) && date.Year > 1
+            ? date
+            : null;
+    }
+
+    /// <summary>Reads photoTakenTime.timestamp (Unix seconds) from a Takeout sidecar, if one exists.</summary>
+    public static DateTime? ReadSidecar(string path)
+    {
+        foreach (var suffix in SidecarSuffixes)
+        {
+            var sidecar = path + suffix;
+            if (!File.Exists(sidecar))
+            {
+                continue;
+            }
+            try
+            {
+                using var document = JsonDocument.Parse(File.ReadAllBytes(sidecar));
+                if (document.RootElement.TryGetProperty("photoTakenTime", out var taken)
+                    && taken.TryGetProperty("timestamp", out var stamp)
+                    && long.TryParse(stamp.GetString(), out var seconds))
+                {
+                    return DateTimeOffset.FromUnixTimeSeconds(seconds).LocalDateTime;
+                }
+            }
+            catch (Exception)
+            {
+                // Malformed sidecar: fall through to the next source.
+            }
+        }
+        return null;
+    }
+
+    private static async Task<DateTime?> ReadWindowsPropertyAsync(ImageFile file)
+    {
+        try
+        {
+            var storageFile = await StorageFile.GetFileFromPathAsync(file.Path);
+            if (file.IsVideo)
+            {
+                var props = await storageFile.Properties.RetrievePropertiesAsync(["System.Media.DateEncoded"]);
+                return props.TryGetValue("System.Media.DateEncoded", out var value) && value is DateTimeOffset encoded && encoded.Year >= EarliestPlausibleYear
+                    ? encoded.LocalDateTime
+                    : null;
+            }
+
+            var image = await storageFile.Properties.GetImagePropertiesAsync();
+            return image.DateTaken.Year >= EarliestPlausibleYear ? image.DateTaken.LocalDateTime : null;
+        }
+        catch (Exception)
+        {
+            return null;
+        }
+    }
+}

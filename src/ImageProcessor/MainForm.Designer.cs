@@ -24,6 +24,8 @@ partial class MainForm
         deleteLivePhotoClipsMenuItem = new ToolStripMenuItem();
         deleteOrphanClipsMenuItem = new ToolStripMenuItem();
         deleteDuplicateCopiesMenuItem = new ToolStripMenuItem();
+        moveSeparator = new ToolStripSeparator();
+        moveToUploadMenuItem = new ToolStripMenuItem();
         fileSeparator = new ToolStripSeparator();
         listContextMenu = new ContextMenuStrip();
         keepThisMenuItem = new ToolStripMenuItem();
@@ -73,7 +75,7 @@ partial class MainForm
         //
         // fileMenuItem
         //
-        fileMenuItem.DropDownItems.AddRange(new ToolStripItem[] { openFolderMenuItem, deleteMenuItem, deleteDuplicateCopiesMenuItem, deleteLivePhotoClipsMenuItem, deleteOrphanClipsMenuItem, fileSeparator, exitMenuItem });
+        fileMenuItem.DropDownItems.AddRange(new ToolStripItem[] { openFolderMenuItem, deleteMenuItem, deleteDuplicateCopiesMenuItem, deleteLivePhotoClipsMenuItem, deleteOrphanClipsMenuItem, moveSeparator, moveToUploadMenuItem, fileSeparator, exitMenuItem });
         fileMenuItem.Name = "fileMenuItem";
         fileMenuItem.Text = "&File";
         //
@@ -108,6 +110,19 @@ partial class MainForm
         deleteDuplicateCopiesMenuItem.Name = "deleteDuplicateCopiesMenuItem";
         deleteDuplicateCopiesMenuItem.Text = "Move &Duplicate Copies to Recycle Bin...";
         deleteDuplicateCopiesMenuItem.Click += DeleteDuplicateCopiesMenuItem_Click;
+        //
+        // moveSeparator
+        //
+        moveSeparator.Name = "moveSeparator";
+        //
+        // moveToUploadMenuItem
+        //
+        moveToUploadMenuItem.Name = "moveToUploadMenuItem";
+        // Not Ctrl+M: that key combination also delivers a carriage-return character to the
+        // dialog's focused text box, which would press its default button straight away.
+        moveToUploadMenuItem.ShortcutKeys = Keys.Control | Keys.Shift | Keys.U;
+        moveToUploadMenuItem.Text = "&Move Remaining Files to Upload Folder...";
+        moveToUploadMenuItem.Click += MoveToUploadMenuItem_Click;
         //
         // listContextMenu
         //
@@ -362,6 +377,8 @@ partial class MainForm
     private ToolStripMenuItem deleteLivePhotoClipsMenuItem;
     private ToolStripMenuItem deleteOrphanClipsMenuItem;
     private ToolStripMenuItem deleteDuplicateCopiesMenuItem;
+    private ToolStripSeparator moveSeparator;
+    private ToolStripMenuItem moveToUploadMenuItem;
     private ToolStripSeparator fileSeparator;
     private ContextMenuStrip listContextMenu;
     private ToolStripMenuItem keepThisMenuItem;

@@ -47,6 +47,16 @@ A Windows Forms (.NET 10, Windows 10 SDK 19041 or later) desktop app for tidying
   flagged, broken down by category, each file counted once. After a bulk removal the remaining
   potential savings are shown.
 - Click a column header to sort (size and date sort largest or newest first; click again to flip).
+- File > Move Remaining Files to Upload Folder (Ctrl+Shift+U) moves everything still listed into
+  `<upload folder>\YYYY\MM\` using the capture date (EXIF DateTimeOriginal, then a Takeout JSON
+  sidecar, then the Windows DateTaken or DateEncoded property; file timestamps are never used).
+  Live Photo clips take their photo's date. A file with no date of its own but a camera-style
+  name (IMG_3864) is placed by its nearest dated neighbour in the same number sequence, within 50
+  numbers; this covers app saves such as Snapchat that strip EXIF. Anything still undated goes to
+  `Undated`. Takeout JSON sidecars move along with their file. A dialog
+  shows the per-year breakdown, warns if flagged files are still listed, and lets you change the
+  destination (default `C:\Photos_Ready_To_Upload`, remembered in settings). Name clashes get a
+  numeric suffix; files already in place are skipped.
 - Delete key (or File > Move to Recycle Bin) sends the selected image to the Recycle Bin, updates
   any duplicate/blur results (a group left with one member is dissolved, the best copy is re-picked)
   and selects the next image, so you can step through flagged files quickly.
@@ -85,7 +95,10 @@ dotnet run --project src/ImageProcessor -- "C:\Photos"
 - `src/ImageProcessor/Analysis/LivePhotoDetector.cs` - Live Photo companion clip matching by name, duration and Takeout sidecars
 - `src/ImageProcessor/Imaging/ExifReader.cs` - minimal JPEG EXIF reader (make, model, software, exposure, date)
 - `src/ImageProcessor/Imaging/VideoDecoder.cs` - video metadata and single-frame extraction via Windows Media Foundation
-- `src/ImageProcessor/AppSettings.cs` - persisted settings (blur threshold)
+- `src/ImageProcessor/Organising/CaptureDate.cs` - capture date from EXIF, Takeout sidecar or Windows properties
+- `src/ImageProcessor/Organising/PhotoOrganiser.cs` - plans and executes the Year\Month move
+- `src/ImageProcessor/OrganiseDialog.cs` - destination and breakdown confirmation
+- `src/ImageProcessor/AppSettings.cs` - persisted settings (blur threshold, upload folder)
 - `src/ImageProcessor/BlurThresholdDialog.cs` - dialog for adjusting the blur threshold
 
 ## Dependencies

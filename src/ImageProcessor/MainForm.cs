@@ -1,5 +1,6 @@
 using ImageProcessor.Analysis;
 using ImageProcessor.Imaging;
+using ImageProcessor.Organising;
 using ImageProcessor.Scanning;
 
 namespace ImageProcessor;
@@ -554,6 +555,113 @@ public partial class MainForm : Form
             + $" {DescribeSavings(prefix: "Remaining potential savings")}";
     }
 
+    private async void MoveToUploadMenuItem_Click(object? sender, EventArgs e)
+    {
+        if (IsBusy || _runningAll || _files.Count == 0)
+        {
+            return;
+        }
+
+        // Phase 1: read capture dates (cancellable, with progress).
+        var planCts = new CancellationTokenSource();
+        _operationCts = planCts;
+        BeginOperation(determinate: true);
+        progressBar.Maximum = _files.Count;
+        progressBar.Value = 0;
+        statusLabel.Text = "Reading capture dates...";
+        var planProgress = new Progress<AnalysisProgress>(p =>
+        {
+            if (planCts.IsCancellationRequested) return;
+            progressBar.Maximum = p.Total;
+            progressBar.Value = Math.Min(p.Completed, p.Total);
+            statusLabel.Text = $"Reading capture dates... {p.Completed:N0} of {p.Total:N0}";
+        });
+
+        OrganisePlan plan;
+        try
+        {
+            plan = await PhotoOrganiser.PlanAsync(_files.ToArray(), _livePhotos, planProgress, planCts.Token);
+        }
+        catch (OperationCanceledException)
+        {
+            statusLabel.Text = "Move cancelled.";
+            return;
+        }
+        catch (Exception ex)
+        {
+            statusLabel.Text = $"Could not read capture dates: {ex.Message}";
+            return;
+        }
+        finally
+        {
+            EndOperation(planCts);
+        }
+
+        // Phase 2: confirm destination.
+        int flagged = _files.Count(IsFlagged);
+        using var dialog = new OrganiseDialog(plan, _settings.UploadFolder, flagged, FormatSize);
+        if (dialog.ShowDialog(this) != DialogResult.OK)
+        {
+            statusLabel.Text = "Move cancelled.";
+            return;
+        }
+
+        string root = dialog.DestinationFolder;
+        if (root != _settings.UploadFolder)
+        {
+            _settings.UploadFolder = root;
+            try { _settings.Save(); } catch (Exception) { /* keep going; the move matters more than remembering the path */ }
+        }
+
+        // Phase 3: move.
+        var cts = new CancellationTokenSource();
+        _operationCts = cts;
+        BeginOperation(determinate: true);
+        progressBar.Maximum = plan.Moves.Count;
+        progressBar.Value = 0;
+        _previewCts?.Cancel();
+        ClearPreview();
+        var moveProgress = new Progress<AnalysisProgress>(p =>
+        {
+            progressBar.Maximum = p.Total;
+            progressBar.Value = Math.Min(p.Completed, p.Total);
+            statusLabel.Text = $"Moving files to {root}... {p.Completed:N0} of {p.Total:N0}";
+        });
+
+        OrganiseResult result;
+        try
+        {
+            result = await PhotoOrganiser.ExecuteAsync(plan, root, moved => { _files.Remove(moved); RemoveFromReports(moved); }, moveProgress, cts.Token);
+        }
+        catch (Exception ex)
+        {
+            statusLabel.Text = $"Move failed: {ex.Message}";
+            RefreshList();
+            return;
+        }
+        finally
+        {
+            EndOperation(cts);
+        }
+
+        RefreshList();
+        var text = $"Moved {result.Moved:N0} file(s) ({FormatSize(result.Bytes)}) into {root} across {plan.FolderCount:N0} folder(s).";
+        if (plan.Inferred > 0) text += $" {plan.Inferred:N0} were dated from neighbouring camera numbers.";
+        if (plan.Undated > 0) text += $" {plan.Undated:N0} had no readable date and went to \"{OrganisePlan.UndatedFolder}\".";
+        if (result.AlreadyInPlace > 0) text += $" {result.AlreadyInPlace:N0} were already in place.";
+        if (result.Failures.Count > 0) text += $" {result.Failures.Count:N0} could not be moved (first: {result.Failures[0].File.RelativePath}: {result.Failures[0].Error}).";
+        if (result.Cancelled) text += " Cancelled before finishing.";
+        statusLabel.Text = text;
+    }
+
+    /// <summary>True when any analysis has flagged the file.</summary>
+    private bool IsFlagged(ImageFile file) =>
+        (_duplicates?.Matches.TryGetValue(file, out var m) == true && !m.IsBest)
+        || _blur?.IsBlurry(file, _settings.BlurThreshold) == true
+        || _screenshots?.IsScreenshot(file) == true
+        || _readability?.IsUnreadable(file) == true
+        || _livePhotos?.IsClip(file) == true;
+
     private static void RecycleFile(string path) =>
         Microsoft.VisualBasic.FileIO.FileSystem.DeleteFile(
             path,
@@ -935,6 +1043,7 @@ public partial class MainForm : Form
         deleteLivePhotoClipsMenuItem.Enabled = !busy && _livePhotos?.ClipsWithPhoto.Any() == true;
         deleteOrphanClipsMenuItem.Enabled = !busy && _livePhotos?.Clips.Any(kv => !kv.Value.PhotoPresent) == true;
         deleteDuplicateCopiesMenuItem.Enabled = !busy && _duplicates?.Groups.Count > 0;
+        moveToUploadMenuItem.Enabled = !busy && _files.Count > 0;
         deleteMenuItem.Enabled = !busy && imageListView.SelectedItems.Count > 0;
     }
 
