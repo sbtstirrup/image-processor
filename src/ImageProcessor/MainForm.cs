@@ -252,32 +252,124 @@ public partial class MainForm : Form
         }
     }
 
-    /// <summary>One line with the headline count from every analysis that has run.</summary>
+    /// <summary>One line with what the analyses found, led by how much space could be reclaimed.</summary>
     private string SummariseResults()
     {
+        var savings = DescribeSavings(prefix: "Potential savings");
+        return savings.EndsWith("nothing flagged.") ? savings : savings + " Remove with the File menu, right-click, or Delete.";
+    }
+
+    /// <summary>
+    /// Sizes every file the analyses flagged, counting each file once under the first
+    /// category that claims it (duplicate copy, Live Photo clip, orphaned clip, unreadable,
+    /// blurry, screenshot). Blurry and screenshot files are candidates for review rather
+    /// than automatic removal, but they count towards the figure.
+    /// </summary>
+    private string DescribeSavings(string prefix)
+    {
+        var seen = new HashSet<ImageFile>();
         var parts = new List<string>();
+        long total = 0;
+
+        void Add(string label, IEnumerable<ImageFile> candidates)
+        {
+            var fresh = candidates.Where(seen.Add).ToList();
+            if (fresh.Count == 0)
+            {
+                return;
+            }
+            long bytes = fresh.Sum(f => f.Length);
+            total += bytes;
+            parts.Add($"{fresh.Count:N0} {label} ({FormatSize(bytes)})");
+        }
+
         if (_duplicates is not null)
         {
-            parts.Add($"{_duplicates.Groups.Count:N0} duplicate group(s)");
-        }
-        if (_blur is not null)
-        {
-            parts.Add($"{_blur.CountBlurry(_settings.BlurThreshold):N0} blurry");
-        }
-        if (_screenshots is not null)
-        {
-            parts.Add($"{_screenshots.CountScreenshots():N0} screenshot(s)");
-        }
-        if (_readability is not null)
-        {
-            parts.Add($"{_readability.Problems.Count:N0} unreadable");
+            Add("duplicate copies", _duplicates.Matches.Where(kv => !kv.Value.IsBest).Select(kv => kv.Key));
         }
         if (_livePhotos is not null)
         {
-            var removable = _livePhotos.ClipsWithPhoto.ToList();
-            parts.Add($"{_livePhotos.Clips.Count:N0} Live Photo clip(s) of which {removable.Count:N0} removable ({FormatSize(removable.Sum(f => f.Length))})");
+            Add("Live Photo clips", _livePhotos.ClipsWithPhoto);
+            Add("orphaned clips", _livePhotos.Clips.Where(kv => !kv.Value.PhotoPresent).Select(kv => kv.Key));
         }
-        return parts.Count == 0 ? "" : string.Join(", ", parts) + ". Flagged rows are tinted; tick \"Show only flagged\" to focus on them.";
+        if (_readability is not null)
+        {
+            Add("unreadable", _readability.Problems.Keys);
+        }
+        if (_blur is not null)
+        {
+            double threshold = _settings.BlurThreshold;
+            Add("blurry", _blur.Sharpness.Where(kv => kv.Value < threshold).Select(kv => kv.Key));
+        }
+        if (_screenshots is not null)
+        {
+            Add("screenshots", _screenshots.Features.Where(kv => kv.Value.IsScreenshot).Select(kv => kv.Key));
+        }
+
+        return parts.Count == 0
+            ? $"{prefix}: nothing flagged."
+            : $"{prefix} {FormatSize(total)} in {seen.Count:N0} file(s): {string.Join(", ", parts)}.";
+    }
+
+    private int _sortColumn = -1;
+    private SortOrder _sortOrder = SortOrder.None;
+
+    private void ImageListView_ColumnClick(object? sender, ColumnClickEventArgs e)
+    {
+        if (e.Column == _sortColumn)
+        {
+            _sortOrder = _sortOrder == SortOrder.Ascending ? SortOrder.Descending : SortOrder.Ascending;
+        }
+        else
+        {
+            _sortColumn = e.Column;
+            // Size and dates are more useful largest or newest first.
+            _sortOrder = e.Column is 1 or 2 ? SortOrder.Descending : SortOrder.Ascending;
+        }
+
+        imageListView.ListViewItemSorter = new ColumnComparer(_sortColumn, _sortOrder);
+        imageListView.Sort();
+    }
+
+    /// <summary>Sorts list rows by one column. Size and date compare the underlying values, the rest compare text.</summary>
+    private sealed class ColumnComparer(int column, SortOrder order) : System.Collections.IComparer
+    {
+        public int Compare(object? x, object? y)
+        {
+            var a = (ListViewItem)x!;
+            var b = (ListViewItem)y!;
+            var fa = (ImageFile)a.Tag!;
+            var fb = (ImageFile)b.Tag!;
+            int result = column switch
+            {
+                1 => fa.Length.CompareTo(fb.Length),
+                2 => fa.LastWriteTime.CompareTo(fb.LastWriteTime),
+                _ => string.Compare(Text(a, column), Text(b, column), StringComparison.OrdinalIgnoreCase),
+            };
+            if (result == 0)
+            {
+                result = string.Compare(fa.RelativePath, fb.RelativePath, StringComparison.OrdinalIgnoreCase);
+            }
+            return order == SortOrder.Descending ? -result : result;
+        }
+
+        private static string Text(ListViewItem item, int column) =>
+            column < item.SubItems.Count ? item.SubItems[column].Text : "";
+    }
+
+    private void ListContextMenu_Opening(object? sender, System.ComponentModel.CancelEventArgs e)
+    {
+        bool busy = IsBusy || _runningAll;
+        bool hasSelection = imageListView.SelectedItems.Count > 0;
+        ImageFile? selected = hasSelection ? (ImageFile)imageListView.SelectedItems[0].Tag! : null;
+        bool inGroup = selected is not null && _duplicates?.Matches.ContainsKey(selected) == true;
+
+        deleteContextMenuItem.Enabled = !busy && hasSelection;
+        keepThisMenuItem.Enabled = !busy && inGroup;
+        keepThisMenuItem.Text = inGroup
+            ? $"&Keep this, move the other {_duplicates!.Matches[selected!].Group.Files.Count - 1:N0} copies to Recycle Bin..."
+            : "&Keep this, move other copies to Recycle Bin...";
+        e.Cancel = !hasSelection;
     }
 
     private Task<bool> FindDuplicatesAsync(string prefix = "") => RunAnalysisAsync(
@@ -356,22 +448,64 @@ public partial class MainForm : Form
 
     private async void DeleteLivePhotoClipsMenuItem_Click(object? sender, EventArgs e)
     {
-        if (IsBusy || _runningAll || _livePhotos is null)
+        var clips = _livePhotos?.ClipsWithPhoto.ToList() ?? [];
+        await RemoveFilesAsync(clips, "Live Photo clips",
+            "Only clips whose photo is still present are included. The photos themselves are not touched.");
+    }
+
+    private async void DeleteOrphanClipsMenuItem_Click(object? sender, EventArgs e)
+    {
+        var clips = _livePhotos?.Clips.Where(kv => !kv.Value.PhotoPresent).Select(kv => kv.Key).ToList() ?? [];
+        await RemoveFilesAsync(clips, "orphaned Live Photo clips",
+            "These short clips have no matching photo any more, so there is nothing for them to accompany.");
+    }
+
+    private async void DeleteDuplicateCopiesMenuItem_Click(object? sender, EventArgs e)
+    {
+        var copies = _duplicates?.Matches.Where(kv => !kv.Value.IsBest).Select(kv => kv.Key).ToList() ?? [];
+        await RemoveFilesAsync(copies, "duplicate copies",
+            "The best copy of every group (highlighted in green) is kept. Every other member of every group is moved.");
+    }
+
+    private async void KeepThisMenuItem_Click(object? sender, EventArgs e)
+    {
+        if (imageListView.SelectedItems.Count == 0 || _duplicates is null)
         {
             return;
         }
 
-        var clips = _livePhotos.ClipsWithPhoto.ToList();
-        if (clips.Count == 0)
+        var keeper = (ImageFile)imageListView.SelectedItems[0].Tag!;
+        if (!_duplicates.Matches.TryGetValue(keeper, out var match))
         {
-            statusLabel.Text = "No Live Photo clips with a surviving photo to remove.";
+            statusLabel.Text = $"{keeper.RelativePath} is not in a duplicate group.";
             return;
         }
 
+        var others = match.Group.Files.Where(f => f != keeper).ToList();
+        await RemoveFilesAsync(others, $"other copies of {keeper.RelativePath}",
+            $"{keeper.RelativePath} is kept. The other {others.Count:N0} member(s) of duplicate group {match.Group.Id} are moved.");
+    }
+
+    /// <summary>
+    /// Moves a set of files to the Recycle Bin after confirmation, with progress and cancel,
+    /// keeping the file list and every analysis result in step.
+    /// </summary>
+    private async Task RemoveFilesAsync(IReadOnlyList<ImageFile> files, string what, string explanation)
+    {
+        if (IsBusy || _runningAll)
+        {
+            return;
+        }
+        if (files.Count == 0)
+        {
+            statusLabel.Text = $"No {what} to remove.";
+            return;
+        }
+
+        long total = files.Sum(f => f.Length);
         var answer = MessageBox.Show(this,
-            $"Move {clips.Count:N0} Live Photo clip(s) ({FormatSize(clips.Sum(f => f.Length))}) to the Recycle Bin?\n\n" +
-            "Only clips whose photo is still present are included. The photos themselves are not touched.",
-            "Move Live Photo clips to Recycle Bin", MessageBoxButtons.OKCancel, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2);
+            $"Move {files.Count:N0} {what} ({FormatSize(total)}) to the Recycle Bin?\n\n{explanation}",
+            $"Move {what} to Recycle Bin", MessageBoxButtons.OKCancel, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2);
         if (answer != DialogResult.OK)
         {
             return;
@@ -381,14 +515,14 @@ public partial class MainForm : Form
         var token = cts.Token;
         _operationCts = cts;
         BeginOperation(determinate: true);
-        progressBar.Maximum = clips.Count;
+        progressBar.Maximum = files.Count;
         progressBar.Value = 0;
         _previewCts?.Cancel();
         ClearPreview();
 
         int moved = 0, failed = 0;
         long bytes = 0;
-        foreach (var clip in clips)
+        foreach (var file in files)
         {
             if (token.IsCancellationRequested)
             {
@@ -397,11 +531,11 @@ public partial class MainForm : Form
 
             try
             {
-                await Task.Run(() => RecycleFile(clip.Path), CancellationToken.None);
-                _files.Remove(clip);
-                RemoveFromReports(clip);
+                await Task.Run(() => RecycleFile(file.Path), CancellationToken.None);
+                _files.Remove(file);
+                RemoveFromReports(file);
                 moved++;
-                bytes += clip.Length;
+                bytes += file.Length;
             }
             catch (Exception)
             {
@@ -409,14 +543,15 @@ public partial class MainForm : Form
             }
 
             progressBar.Value = moved + failed;
-            statusLabel.Text = $"Moving Live Photo clips to the Recycle Bin... {moved + failed:N0} of {clips.Count:N0}";
+            statusLabel.Text = $"Moving {what} to the Recycle Bin... {moved + failed:N0} of {files.Count:N0}";
         }
 
         EndOperation(cts);
         RefreshList();
-        statusLabel.Text = $"Moved {moved:N0} Live Photo clip(s) ({FormatSize(bytes)}) to the Recycle Bin."
+        statusLabel.Text = $"Moved {moved:N0} {what} ({FormatSize(bytes)}) to the Recycle Bin."
             + (failed > 0 ? $" {failed:N0} could not be moved." : "")
-            + (token.IsCancellationRequested ? " Cancelled before finishing." : "");
+            + (token.IsCancellationRequested ? " Cancelled before finishing." : "")
+            + $" {DescribeSavings(prefix: "Remaining potential savings")}";
     }
 
     private static void RecycleFile(string path) =>
@@ -690,6 +825,10 @@ public partial class MainForm : Form
         }
 
         imageListView.Items.AddRange(items.ToArray());
+        if (imageListView.ListViewItemSorter is not null)
+        {
+            imageListView.Sort();
+        }
         imageListView.EndUpdate();
 
         onlyFlaggedCheckBox.Visible = hasResults;
@@ -794,6 +933,8 @@ public partial class MainForm : Form
         findUnreadableMenuItem.Enabled = canAnalyse;
         findLivePhotosMenuItem.Enabled = !busy && _files.Any(f => f.IsVideo);
         deleteLivePhotoClipsMenuItem.Enabled = !busy && _livePhotos?.ClipsWithPhoto.Any() == true;
+        deleteOrphanClipsMenuItem.Enabled = !busy && _livePhotos?.Clips.Any(kv => !kv.Value.PhotoPresent) == true;
+        deleteDuplicateCopiesMenuItem.Enabled = !busy && _duplicates?.Groups.Count > 0;
         deleteMenuItem.Enabled = !busy && imageListView.SelectedItems.Count > 0;
     }
 

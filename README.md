@@ -39,6 +39,14 @@ A Windows Forms (.NET 10, Windows 10 SDK 19041 or later) desktop app for tidying
   of its own is flagged as an orphaned clip whose photo is gone. File > Move Live Photo Clips to
   Recycle Bin removes every clip whose photo is still present, after confirmation.
 - "Show only flagged" hides files with no issue once an analysis has run.
+- Bulk removal from the File menu, each after a confirmation showing count and size: Move Duplicate
+  Copies (every non-best member of every group), Move Live Photo Clips (clips whose photo is still
+  present), Move Orphaned Live Photo Clips. Right-click a file in a duplicate group for "Keep this,
+  move other copies", which overrides the automatic choice of best copy.
+- The summary after the automatic run states the potential savings: the total size of everything
+  flagged, broken down by category, each file counted once. After a bulk removal the remaining
+  potential savings are shown.
+- Click a column header to sort (size and date sort largest or newest first; click again to flip).
 - Delete key (or File > Move to Recycle Bin) sends the selected image to the Recycle Bin, updates
   any duplicate/blur results (a group left with one member is dissolved, the best copy is re-picked)
   and selects the next image, so you can step through flagged files quickly.

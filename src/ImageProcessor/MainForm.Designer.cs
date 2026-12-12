@@ -22,7 +22,12 @@ partial class MainForm
         openFolderMenuItem = new ToolStripMenuItem();
         deleteMenuItem = new ToolStripMenuItem();
         deleteLivePhotoClipsMenuItem = new ToolStripMenuItem();
+        deleteOrphanClipsMenuItem = new ToolStripMenuItem();
+        deleteDuplicateCopiesMenuItem = new ToolStripMenuItem();
         fileSeparator = new ToolStripSeparator();
+        listContextMenu = new ContextMenuStrip();
+        keepThisMenuItem = new ToolStripMenuItem();
+        deleteContextMenuItem = new ToolStripMenuItem();
         exitMenuItem = new ToolStripMenuItem();
         analyseMenuItem = new ToolStripMenuItem();
         runAllMenuItem = new ToolStripMenuItem();
@@ -68,7 +73,7 @@ partial class MainForm
         //
         // fileMenuItem
         //
-        fileMenuItem.DropDownItems.AddRange(new ToolStripItem[] { openFolderMenuItem, deleteMenuItem, deleteLivePhotoClipsMenuItem, fileSeparator, exitMenuItem });
+        fileMenuItem.DropDownItems.AddRange(new ToolStripItem[] { openFolderMenuItem, deleteMenuItem, deleteDuplicateCopiesMenuItem, deleteLivePhotoClipsMenuItem, deleteOrphanClipsMenuItem, fileSeparator, exitMenuItem });
         fileMenuItem.Name = "fileMenuItem";
         fileMenuItem.Text = "&File";
         //
@@ -91,6 +96,37 @@ partial class MainForm
         deleteLivePhotoClipsMenuItem.Name = "deleteLivePhotoClipsMenuItem";
         deleteLivePhotoClipsMenuItem.Text = "Move &Live Photo Clips to Recycle Bin...";
         deleteLivePhotoClipsMenuItem.Click += DeleteLivePhotoClipsMenuItem_Click;
+        //
+        // deleteOrphanClipsMenuItem
+        //
+        deleteOrphanClipsMenuItem.Name = "deleteOrphanClipsMenuItem";
+        deleteOrphanClipsMenuItem.Text = "Move Or&phaned Live Photo Clips to Recycle Bin...";
+        deleteOrphanClipsMenuItem.Click += DeleteOrphanClipsMenuItem_Click;
+        //
+        // deleteDuplicateCopiesMenuItem
+        //
+        deleteDuplicateCopiesMenuItem.Name = "deleteDuplicateCopiesMenuItem";
+        deleteDuplicateCopiesMenuItem.Text = "Move &Duplicate Copies to Recycle Bin...";
+        deleteDuplicateCopiesMenuItem.Click += DeleteDuplicateCopiesMenuItem_Click;
+        //
+        // listContextMenu
+        //
+        listContextMenu.Items.AddRange(new ToolStripItem[] { keepThisMenuItem, deleteContextMenuItem });
+        listContextMenu.Name = "listContextMenu";
+        listContextMenu.Opening += ListContextMenu_Opening;
+        //
+        // keepThisMenuItem
+        //
+        keepThisMenuItem.Name = "keepThisMenuItem";
+        keepThisMenuItem.Text = "&Keep this, move other copies to Recycle Bin...";
+        keepThisMenuItem.Click += KeepThisMenuItem_Click;
+        //
+        // deleteContextMenuItem
+        //
+        deleteContextMenuItem.Name = "deleteContextMenuItem";
+        deleteContextMenuItem.ShortcutKeyDisplayString = "Del";
+        deleteContextMenuItem.Text = "Move to &Recycle Bin";
+        deleteContextMenuItem.Click += DeleteMenuItem_Click;
         //
         // fileSeparator
         //
@@ -242,6 +278,8 @@ partial class MainForm
         imageListView.Name = "imageListView";
         imageListView.UseCompatibleStateImageBehavior = false;
         imageListView.View = View.Details;
+        imageListView.ContextMenuStrip = listContextMenu;
+        imageListView.ColumnClick += ImageListView_ColumnClick;
         imageListView.SelectedIndexChanged += ImageListView_SelectedIndexChanged;
         //
         // columns
@@ -322,7 +360,12 @@ partial class MainForm
     private ToolStripMenuItem openFolderMenuItem;
     private ToolStripMenuItem deleteMenuItem;
     private ToolStripMenuItem deleteLivePhotoClipsMenuItem;
+    private ToolStripMenuItem deleteOrphanClipsMenuItem;
+    private ToolStripMenuItem deleteDuplicateCopiesMenuItem;
     private ToolStripSeparator fileSeparator;
+    private ContextMenuStrip listContextMenu;
+    private ToolStripMenuItem keepThisMenuItem;
+    private ToolStripMenuItem deleteContextMenuItem;
     private ToolStripMenuItem exitMenuItem;
     private ToolStripMenuItem analyseMenuItem;
     private ToolStripMenuItem runAllMenuItem;
