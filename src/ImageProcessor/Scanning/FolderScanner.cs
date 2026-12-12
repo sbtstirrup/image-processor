@@ -1,21 +1,44 @@
 namespace ImageProcessor.Scanning;
 
-/// <summary>An image file discovered during a folder scan.</summary>
-public sealed record ImageFile(string Path, string RelativePath, long Length, DateTime LastWriteTime);
+public enum MediaKind
+{
+    Image,
+    Video,
+}
+
+/// <summary>A media file discovered during a folder scan.</summary>
+public sealed record ImageFile(string Path, string RelativePath, long Length, DateTime LastWriteTime, MediaKind Kind = MediaKind.Image)
+{
+    public bool IsVideo => Kind == MediaKind.Video;
+}
 
 /// <summary>
-/// Recursively enumerates image files below a folder on a background thread,
-/// reporting them in batches so the UI can stay responsive on large libraries.
+/// Recursively enumerates image and video files below a folder on a background
+/// thread, reporting them in batches so the UI can stay responsive on large libraries.
 /// </summary>
 public static class FolderScanner
 {
-    public static readonly IReadOnlySet<string> SupportedExtensions = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+    public static readonly IReadOnlySet<string> ImageExtensions = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
     {
         ".jpg", ".jpeg", ".png", ".bmp", ".gif", ".tif", ".tiff", ".webp", ".heic"
     };
 
+    /// <summary>Containers Windows Media Foundation can open on Windows 10 and later.</summary>
+    public static readonly IReadOnlySet<string> VideoExtensions = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+    {
+        ".mp4", ".m4v", ".mov", ".avi", ".wmv", ".mkv"
+    };
+
     private const int MaxBatchSize = 200;
     private static readonly TimeSpan MaxBatchDelay = TimeSpan.FromMilliseconds(150);
+
+    public static MediaKind? KindOf(string path)
+    {
+        var extension = System.IO.Path.GetExtension(path);
+        if (ImageExtensions.Contains(extension)) return MediaKind.Image;
+        if (VideoExtensions.Contains(extension)) return MediaKind.Video;
+        return null;
+    }
 
     /// <summary>
     /// Scans <paramref name="folder"/> and reports batches of files to
@@ -44,7 +67,7 @@ public static class FolderScanner
         {
             cancellationToken.ThrowIfCancellationRequested();
 
-            if (!SupportedExtensions.Contains(info.Extension))
+            if (KindOf(info.FullName) is not { } kind)
             {
                 continue;
             }
@@ -53,7 +76,8 @@ public static class FolderScanner
                 info.FullName,
                 System.IO.Path.GetRelativePath(folder, info.FullName),
                 info.Length,
-                info.LastWriteTime));
+                info.LastWriteTime,
+                kind));
             total++;
 
             if (batch.Count >= MaxBatchSize || DateTime.UtcNow - batchStarted >= MaxBatchDelay)

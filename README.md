@@ -1,11 +1,16 @@
 # Image Processor
 
-A Windows Forms (.NET 10) desktop app for tidying up a photo library.
+A Windows Forms (.NET 10, Windows 10 SDK 19041 or later) desktop app for tidying up a photo library.
 
 ## Current features
 
-- Scan a folder (recursively) for images on a background thread, with progress and cancel
+- Scan a folder (recursively) for images and videos on a background thread, with progress and cancel
 - Preview the selected image, decoded via SkiaSharp with EXIF orientation applied
+- Preview the selected video as its middle frame with a caption showing duration, size and frame
+  rate. Frames come from Windows Media Foundation through the WinRT media editing API, so the
+  codecs installed on the machine are used (H.264 built in, HEVC via the Windows extension) and
+  nothing extra is bundled. Videos are listed and can be deleted, but the analyses below are
+  image-only for now.
 - Find duplicates (Analyse > Find Duplicates, Ctrl+D): exact copies by SHA-256, near-duplicates by
   perceptual hash (dHash, distance <= 8). Results are shown as groups in the list, with a
   "Show only duplicates" filter. The best copy in each group is highlighted and listed first,
@@ -60,9 +65,11 @@ dotnet run --project src/ImageProcessor -- "C:\Photos"
 - `src/ImageProcessor/Analysis/ScreenshotDetector.cs` - flatness/hard-edge/EXIF/dimension features and the screenshot rule
 - `src/ImageProcessor/Analysis/ReadabilityChecker.cs` - decode probe with failure reasons, `ReadabilityReport` model
 - `src/ImageProcessor/Imaging/ExifReader.cs` - minimal JPEG EXIF reader (make, model, software, exposure, date)
+- `src/ImageProcessor/Imaging/VideoDecoder.cs` - video metadata and single-frame extraction via Windows Media Foundation
 - `src/ImageProcessor/AppSettings.cs` - persisted settings (blur threshold)
 - `src/ImageProcessor/BlurThresholdDialog.cs` - dialog for adjusting the blur threshold
 
 ## Dependencies
 
 - [SkiaSharp](https://github.com/mono/SkiaSharp) (MIT) for image decoding and pixel access. Decodes JPEG, PNG, GIF, BMP and WebP; TIFF and HEIC files are listed but cannot be previewed or analysed yet.
+- Windows Media Foundation (built into Windows 10/11) for video, via the `Windows.Media.Editing` WinRT API. Opens MP4, M4V, MOV, AVI, WMV and MKV subject to the codecs installed.

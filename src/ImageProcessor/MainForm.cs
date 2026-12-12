@@ -156,13 +156,14 @@ public partial class MainForm : Form
 
             _files.AddRange(batch);
             AddItems(batch);
-            statusLabel.Text = $"Scanning... {_files.Count:N0} image(s) found";
+            statusLabel.Text = $"Scanning... {_files.Count:N0} file(s) found";
         });
 
         try
         {
             int total = await FolderScanner.ScanAsync(folder, progress, token);
-            statusLabel.Text = $"{total:N0} image(s) found in {folder}";
+            int videos = _files.Count(f => f.IsVideo);
+            statusLabel.Text = $"{total - videos:N0} image(s) and {videos:N0} video(s) found in {folder}";
         }
         catch (OperationCanceledException)
         {
@@ -185,7 +186,7 @@ public partial class MainForm : Form
     {
         await RunAnalysisAsync(
             "Finding duplicates",
-            (progress, token) => new DuplicateFinder().FindAsync(_files.ToArray(), progress, token),
+            (progress, token) => new DuplicateFinder().FindAsync(ImageFiles, progress, token),
             report =>
             {
                 _duplicates = report;
@@ -198,7 +199,7 @@ public partial class MainForm : Form
     {
         await RunAnalysisAsync(
             "Measuring sharpness",
-            (progress, token) => new BlurDetector().AnalyseAsync(_files.ToArray(), progress, token),
+            (progress, token) => new BlurDetector().AnalyseAsync(ImageFiles, progress, token),
             report =>
             {
                 _blur = report;
@@ -211,7 +212,7 @@ public partial class MainForm : Form
     {
         await RunAnalysisAsync(
             "Finding screenshots",
-            (progress, token) => new ScreenshotDetector().AnalyseAsync(_files.ToArray(), progress, token),
+            (progress, token) => new ScreenshotDetector().AnalyseAsync(ImageFiles, progress, token),
             report =>
             {
                 _screenshots = report;
@@ -224,7 +225,7 @@ public partial class MainForm : Form
     {
         await RunAnalysisAsync(
             "Checking readability",
-            (progress, token) => new ReadabilityChecker().AnalyseAsync(_files.ToArray(), progress, token),
+            (progress, token) => new ReadabilityChecker().AnalyseAsync(ImageFiles, progress, token),
             report =>
             {
                 _readability = report;
@@ -272,14 +273,24 @@ public partial class MainForm : Form
         }
     }
 
+    /// <summary>The scanned files the image analyses operate on. Videos are listed and previewed but not analysed yet.</summary>
+    private ImageFile[] ImageFiles => _files.Where(f => !f.IsVideo).ToArray();
+
+    private string VideosSkippedNote()
+    {
+        int videos = _files.Count(f => f.IsVideo);
+        return videos == 0 ? "" : $" {videos:N0} video(s) were not analysed.";
+    }
+
     /// <summary>Runs one cancellable analysis over the scanned files with a determinate progress bar.</summary>
     private async Task RunAnalysisAsync<TReport>(
         string verb,
         Func<IProgress<AnalysisProgress>, CancellationToken, Task<TReport>> run,
         Action<TReport> apply)
     {
-        if (IsBusy || _files.Count == 0)
+        if (IsBusy || ImageFiles.Length == 0)
         {
+            statusLabel.Text = _files.Count > 0 && !IsBusy ? "No images to analyse; videos are not analysed yet." : statusLabel.Text;
             return;
         }
 
@@ -287,7 +298,7 @@ public partial class MainForm : Form
         var token = cts.Token;
         _operationCts = cts;
         BeginOperation(determinate: true);
-        progressBar.Maximum = _files.Count;
+        progressBar.Maximum = ImageFiles.Length;
         progressBar.Value = 0;
         statusLabel.Text = $"{verb}...";
 
@@ -307,6 +318,7 @@ public partial class MainForm : Form
         {
             var report = await run(progress, token);
             apply(report);
+            statusLabel.Text += VideosSkippedNote();
         }
         catch (OperationCanceledException)
         {
@@ -575,6 +587,27 @@ public partial class MainForm : Form
         Bitmap? bitmap = null;
         try
         {
+            if (file.IsVideo)
+            {
+                using var video = await VideoDecoder.GetFrameAsync(file.Path, 0.5, PreviewMaxDimension, token);
+                if (token.IsCancellationRequested)
+                {
+                    return;
+                }
+
+                if (video is null)
+                {
+                    statusLabel.Text = $"Cannot show {file.RelativePath}: the video could not be opened (unsupported codec or corrupt file)";
+                    return;
+                }
+
+                VideoDecoder.DrawCaption(video);
+                previewPictureBox.Image = ImageDecoder.ToBitmap(video.Frame);
+                statusLabel.Text = $"{file.RelativePath}: video, {VideoDecoder.FormatDuration(video.Duration)}, {video.Width}x{video.Height}" +
+                    (video.FramesPerSecond > 0 ? $" at {video.FramesPerSecond:0.#} fps" : "") + ". Showing the middle frame.";
+                return;
+            }
+
             bitmap = await Task.Run(() => ImageDecoder.DecodeToBitmap(file.Path, PreviewMaxDimension, token), token);
 
             if (token.IsCancellationRequested)
