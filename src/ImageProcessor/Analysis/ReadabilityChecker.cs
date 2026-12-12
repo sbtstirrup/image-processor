@@ -1,3 +1,4 @@
+using ImageProcessor.Imaging;
 using ImageProcessor.Scanning;
 using SkiaSharp;
 
@@ -24,7 +25,8 @@ public sealed record ReadabilityReport(IReadOnlyDictionary<ImageFile, string> Pr
 
 /// <summary>
 /// Tries to decode every file the way the viewer does and records why any fail:
-/// unsupported container (HEIC, TIFF), empty or corrupt data, or truncation.
+/// unsupported container (HEIC, TIFF), empty or corrupt data, truncation, or for
+/// videos a container or codec Media Foundation cannot open.
 /// </summary>
 public sealed class ReadabilityChecker
 {
@@ -34,23 +36,17 @@ public sealed class ReadabilityChecker
     public int MaxDegreeOfParallelism { get; init; } = Environment.ProcessorCount;
 
     /// <summary>Returns null when the file decodes, otherwise a short reason.</summary>
-    public static string? Probe(string path, CancellationToken cancellationToken = default)
-    {
-        byte[] head;
-        long length;
-        try
-        {
-            using var stream = File.OpenRead(path);
-            length = stream.Length;
-            head = new byte[16];
-            int read = stream.Read(head, 0, head.Length);
-            Array.Resize(ref head, read);
-        }
-        catch (Exception ex)
-        {
-            return $"Cannot open: {ex.Message}";
-        }
+    public static Task<string?> ProbeAsync(ImageFile file, CancellationToken cancellationToken = default) =>
+        file.IsVideo ? ProbeVideoAsync(file.Path, cancellationToken) : Task.Run(() => ProbeImage(file.Path, cancellationToken), cancellationToken);
 
+    /// <summary>Returns null when the image decodes, otherwise a short reason.</summary>
+    public static string? ProbeImage(string path, CancellationToken cancellationToken = default)
+    {
+        var (head, length, openError) = ReadHead(path);
+        if (openError is not null)
+        {
+            return openError;
+        }
         if (length == 0)
         {
             return "Empty file";
@@ -58,35 +54,83 @@ public sealed class ReadabilityChecker
 
         cancellationToken.ThrowIfCancellationRequested();
 
-        using (var stream = File.OpenRead(path))
-        using (var codec = SKCodec.Create(stream))
+        using var stream = File.OpenRead(path);
+        using var codec = SKCodec.Create(stream);
+        if (codec is null)
         {
-            if (codec is null)
-            {
-                return IdentifyContainer(head) is { } container
-                    ? $"{container} is not supported"
-                    : "Not a recognised image format";
-            }
+            return IdentifyContainer(head) is { } container
+                ? $"{container} is not supported"
+                : "Not a recognised image format";
+        }
 
-            var info = codec.Info;
-            if (info.Width <= 0 || info.Height <= 0)
-            {
-                return "Invalid dimensions";
-            }
+        var info = codec.Info;
+        if (info.Width <= 0 || info.Height <= 0)
+        {
+            return "Invalid dimensions";
+        }
 
-            cancellationToken.ThrowIfCancellationRequested();
+        cancellationToken.ThrowIfCancellationRequested();
 
-            var scaled = codec.GetScaledDimensions((float)ProbeSize / Math.Max(info.Width, info.Height));
-            var target = new SKImageInfo(scaled.Width, scaled.Height, SKColorType.Bgra8888, SKAlphaType.Premul);
-            using var bitmap = new SKBitmap(target);
-            var result = codec.GetPixels(target, bitmap.GetPixels());
-            return result switch
-            {
-                SKCodecResult.Success => null,
-                SKCodecResult.IncompleteInput => "Truncated: only part of the image can be shown",
-                SKCodecResult.ErrorInInput => "Corrupt image data",
-                _ => $"Decode failed ({result})",
-            };
+        var scaled = codec.GetScaledDimensions((float)ProbeSize / Math.Max(info.Width, info.Height));
+        var target = new SKImageInfo(scaled.Width, scaled.Height, SKColorType.Bgra8888, SKAlphaType.Premul);
+        using var bitmap = new SKBitmap(target);
+        var result = codec.GetPixels(target, bitmap.GetPixels());
+        return result switch
+        {
+            SKCodecResult.Success => null,
+            SKCodecResult.IncompleteInput => "Truncated: only part of the image can be shown",
+            SKCodecResult.ErrorInInput => "Corrupt image data",
+            _ => $"Decode failed ({result})",
+        };
+    }
+
+    /// <summary>
+    /// Returns null when the video opens and a frame decodes, otherwise a short reason.
+    /// Metadata is checked first (cheap); a frame is then decoded to prove the codec works.
+    /// </summary>
+    public static async Task<string?> ProbeVideoAsync(string path, CancellationToken cancellationToken = default)
+    {
+        var (head, length, openError) = ReadHead(path);
+        if (openError is not null)
+        {
+            return openError;
+        }
+        if (length == 0)
+        {
+            return "Empty file";
+        }
+
+        cancellationToken.ThrowIfCancellationRequested();
+
+        var duration = await LivePhotoDetector.ReadDurationAsync(path);
+        if (duration is null)
+        {
+            return IdentifyContainer(head) is { } container && container != "ISO media"
+                ? $"{container} container is not recognised as video"
+                : "Not a recognised video format";
+        }
+
+        cancellationToken.ThrowIfCancellationRequested();
+
+        using var frame = await VideoDecoder.GetFrameAsync(path, 0.5, ProbeSize, cancellationToken);
+        return frame is null
+            ? "Video codec is not supported or the file is corrupt"
+            : null;
+    }
+
+    private static (byte[] Head, long Length, string? Error) ReadHead(string path)
+    {
+        try
+        {
+            using var stream = File.OpenRead(path);
+            var head = new byte[16];
+            int read = stream.Read(head, 0, head.Length);
+            Array.Resize(ref head, read);
+            return (head, stream.Length, null);
+        }
+        catch (Exception ex)
+        {
+            return ([], 0, $"Cannot open: {ex.Message}");
         }
     }
 
@@ -100,7 +144,7 @@ public sealed class ReadabilityChecker
             {
                 "heic" or "heix" or "hevc" or "hevx" or "mif1" or "msf1" => "HEIC",
                 "avif" or "avis" => "AVIF",
-                _ => $"ISO media ({brand.Trim()})",
+                _ => "ISO media",
             };
         }
 
@@ -125,20 +169,22 @@ public sealed class ReadabilityChecker
 
     public Task<ReadabilityReport> AnalyseAsync(IReadOnlyList<ImageFile> files, IProgress<AnalysisProgress>? progress, CancellationToken cancellationToken)
     {
-        return Task.Run(() => Analyse(files, progress, cancellationToken), cancellationToken);
+        return Task.Run(() => AnalyseCoreAsync(files, progress, cancellationToken), cancellationToken);
     }
 
-    private ReadabilityReport Analyse(IReadOnlyList<ImageFile> files, IProgress<AnalysisProgress>? progress, CancellationToken cancellationToken)
+    private async Task<ReadabilityReport> AnalyseCoreAsync(IReadOnlyList<ImageFile> files, IProgress<AnalysisProgress>? progress, CancellationToken cancellationToken)
     {
         int n = files.Count;
         var reasons = new string?[n];
         int completed = 0;
 
-        Parallel.For(0, n, new ParallelOptions { MaxDegreeOfParallelism = MaxDegreeOfParallelism, CancellationToken = cancellationToken }, i =>
+        await Parallel.ForAsync(0, n, new ParallelOptions { MaxDegreeOfParallelism = MaxDegreeOfParallelism, CancellationToken = cancellationToken }, async (i, token) =>
         {
             try
             {
-                reasons[i] = Probe(files[i].Path, cancellationToken);
+                reasons[i] = files[i].IsVideo
+                    ? await ProbeVideoAsync(files[i].Path, token)
+                    : ProbeImage(files[i].Path, token);
             }
             catch (OperationCanceledException)
             {

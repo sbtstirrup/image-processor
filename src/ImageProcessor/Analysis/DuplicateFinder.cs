@@ -84,10 +84,10 @@ public sealed record DuplicateReport(
 public readonly record struct AnalysisProgress(int Completed, int Total);
 
 /// <summary>
-/// Finds duplicate images. Exact duplicates are detected by SHA-256 of the file
-/// contents (only computed for files that share a length with another file).
-/// Near-duplicates are detected by perceptual hash distance. Each group is then
-/// ranked by <see cref="ImageQuality"/> to pick the best copy.
+/// Finds duplicate files. Exact duplicates (images and videos) are detected by
+/// SHA-256 of the file contents, only computed for files that share a length with
+/// another file. Near-duplicate images are detected by perceptual hash distance.
+/// Each group is then ranked by <see cref="ImageQuality"/> to pick the best copy.
 /// </summary>
 public sealed class DuplicateFinder
 {
@@ -122,13 +122,13 @@ public sealed class DuplicateFinder
         int completed = 0;
         void Step() => progress?.Report(new AnalysisProgress(Interlocked.Increment(ref completed), total));
 
-        // Phase 1: perceptual hash for every file.
+        // Phase 1: perceptual hash for every image. Videos take part in the exact-match phase only.
         var perceptual = new ulong?[n];
         Parallel.For(0, n, options, i =>
         {
             try
             {
-                perceptual[i] = PerceptualHash.Compute(files[i].Path, cancellationToken);
+                perceptual[i] = files[i].IsVideo ? null : PerceptualHash.Compute(files[i].Path, cancellationToken);
             }
             catch (OperationCanceledException)
             {
@@ -205,7 +205,7 @@ public sealed class DuplicateFinder
         {
             try
             {
-                quality[i] = ImageQuality.Measure(files[i].Path, files[i].Length, cancellationToken);
+                quality[i] = files[i].IsVideo ? null : ImageQuality.Measure(files[i].Path, files[i].Length, cancellationToken);
             }
             catch (OperationCanceledException)
             {
@@ -246,7 +246,8 @@ public sealed class DuplicateFinder
             }
         }
 
-        return new DuplicateReport(groups, matches, n, perceptual.Count(h => h is null));
+        int undecodable = Enumerable.Range(0, n).Count(i => !files[i].IsVideo && perceptual[i] is null);
+        return new DuplicateReport(groups, matches, n, undecodable);
     }
 
     private static int Find(int[] parent, int i)

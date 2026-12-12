@@ -9,8 +9,8 @@ A Windows Forms (.NET 10, Windows 10 SDK 19041 or later) desktop app for tidying
 - Preview the selected video as its middle frame with a caption showing duration, size and frame
   rate. Frames come from Windows Media Foundation through the WinRT media editing API, so the
   codecs installed on the machine are used (H.264 built in, HEVC via the Windows extension) and
-  nothing extra is bundled. Videos are listed and can be deleted, but the analyses below are
-  image-only for now.
+  nothing extra is bundled. Videos take part in the duplicate check (exact copies only), the
+  unreadable check and Live Photo detection; blur and screenshot detection are image-only.
 - Find duplicates (Analyse > Find Duplicates, Ctrl+D): exact copies by SHA-256, near-duplicates by
   perceptual hash (dHash, distance <= 8). Results are shown as groups in the list, with a
   "Show only duplicates" filter. The best copy in each group is highlighted and listed first,
@@ -26,8 +26,9 @@ A Windows Forms (.NET 10, Windows 10 SDK 19041 or later) desktop app for tidying
   flat backgrounds are excluded by the hard-edge requirement.
 - Find unreadable images (Analyse > Find Unreadable Images, Ctrl+U): tries to decode every file
   the way the preview does and flags the ones that fail, with a reason (HEIC or TIFF not supported,
-  empty, truncated, corrupt, not an image). Flagged rows are greyed. Selecting an unreadable file
-  also shows the reason in the status bar.
+  empty, truncated, corrupt, not an image; for videos, not a recognised container or a codec Media
+  Foundation cannot decode). Flagged rows are greyed. Selecting an unreadable file also shows the
+  reason in the status bar.
 - Find Live Photo clips (Analyse > Find Live Photo Clips, Ctrl+L): videos of 5 s or less that sit
   next to a still image with the same base name are flagged as that photo's Live Photo clip, tinted
   amber. In a Google Takeout export (recognised by its JSON sidecars) a short clip with no sidecar

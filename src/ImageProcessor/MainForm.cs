@@ -184,13 +184,15 @@ public partial class MainForm : Form
     {
         await RunAnalysisAsync(
             "Finding duplicates",
-            (progress, token) => new DuplicateFinder().FindAsync(ImageFiles, progress, token),
+            (progress, token) => new DuplicateFinder().FindAsync(_files.ToArray(), progress, token),
             report =>
             {
                 _duplicates = report;
                 RefreshList();
-                statusLabel.Text = DescribeDuplicates(report);
-            });
+                statusLabel.Text = DescribeDuplicates(report)
+                    + (_files.Any(f => f.IsVideo) ? " Videos were compared for exact copies only." : "");
+            },
+            imagesOnly: false);
     }
 
     private async void FindBlurryMenuItem_Click(object? sender, EventArgs e)
@@ -223,15 +225,16 @@ public partial class MainForm : Form
     {
         await RunAnalysisAsync(
             "Checking readability",
-            (progress, token) => new ReadabilityChecker().AnalyseAsync(ImageFiles, progress, token),
+            (progress, token) => new ReadabilityChecker().AnalyseAsync(_files.ToArray(), progress, token),
             report =>
             {
                 _readability = report;
                 RefreshList();
                 statusLabel.Text = report.Problems.Count == 0
-                    ? $"All {report.FilesAnalysed:N0} image(s) can be decoded."
-                    : $"{report.Problems.Count:N0} of {report.FilesAnalysed:N0} image(s) cannot be shown. See the Issue column for the reason.";
-            });
+                    ? $"All {report.FilesAnalysed:N0} file(s) can be decoded."
+                    : $"{report.Problems.Count:N0} of {report.FilesAnalysed:N0} file(s) cannot be shown. See the Issue column for the reason.";
+            },
+            imagesOnly: false);
     }
 
     private async void FindLivePhotosMenuItem_Click(object? sender, EventArgs e)
@@ -732,7 +735,10 @@ public partial class MainForm : Form
 
                 if (video is null)
                 {
-                    statusLabel.Text = $"Cannot show {file.RelativePath}: the video could not be opened (unsupported codec or corrupt file)";
+                    string reason = _readability?.Problems.GetValueOrDefault(file)
+                        ?? await ReadabilityChecker.ProbeVideoAsync(file.Path, token)
+                        ?? "unknown error";
+                    statusLabel.Text = $"Cannot show {file.RelativePath}: {reason}";
                     return;
                 }
 
@@ -753,7 +759,7 @@ public partial class MainForm : Form
             if (bitmap is null)
             {
                 string reason = _readability?.Problems.GetValueOrDefault(file)
-                    ?? await Task.Run(() => ReadabilityChecker.Probe(file.Path, token), token)
+                    ?? await Task.Run(() => ReadabilityChecker.ProbeImage(file.Path, token), token)
                     ?? "unknown error";
                 statusLabel.Text = $"Cannot show {file.RelativePath}: {reason}";
                 return;
