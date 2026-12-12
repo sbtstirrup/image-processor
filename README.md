@@ -14,6 +14,11 @@ A Windows Forms (.NET 10) desktop app for tidying up a photo library.
   grayscale decode. Images below the threshold (default 100, adjustable via Analyse > Blur Threshold,
   saved to `%LocalAppData%\ImageProcessor\settings.json`) are flagged and tinted red. The score is
   content-dependent, so flat subjects such as plain walls can score low while being sharp.
+- Find screenshots (Analyse > Find Screenshots, Ctrl+Shift+S): combines pixel flatness (fraction
+  of identical neighbouring pixels, which camera noise keeps near zero), hard-edge density (crisp
+  text and UI chrome), the absence of camera EXIF, and common screen dimensions. Flagged files are
+  tinted blue. Filtered app selfies (e.g. Snapchat saves) are not flagged; photos with blown-out
+  flat backgrounds are excluded by the hard-edge requirement.
 - "Show only flagged" hides files with no issue once an analysis has run.
 - Delete key (or File > Move to Recycle Bin) sends the selected image to the Recycle Bin, updates
   any duplicate/blur results (a group left with one member is dissolved, the best copy is re-picked)
@@ -48,6 +53,8 @@ dotnet run --project src/ImageProcessor -- "C:\Photos"
 - `src/ImageProcessor/Analysis/ImageQuality.cs` - resolution + sharpness + size ranking used to pick the best copy
 - `src/ImageProcessor/Analysis/DuplicateFinder.cs` - parallel hashing, union-find grouping, quality ranking, `DuplicateReport` model
 - `src/ImageProcessor/Analysis/BlurDetector.cs` - per-file sharpness scores, `BlurReport` model
+- `src/ImageProcessor/Analysis/ScreenshotDetector.cs` - flatness/hard-edge/EXIF/dimension features and the screenshot rule
+- `src/ImageProcessor/Imaging/ExifReader.cs` - minimal JPEG EXIF reader (make, model, software, exposure, date)
 - `src/ImageProcessor/AppSettings.cs` - persisted settings (blur threshold)
 - `src/ImageProcessor/BlurThresholdDialog.cs` - dialog for adjusting the blur threshold
 

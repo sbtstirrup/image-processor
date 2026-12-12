@@ -13,6 +13,8 @@ public partial class MainForm : Form
     private static readonly Color BestForeColor = Color.FromArgb(0, 90, 0);
     private static readonly Color BlurryBackColor = Color.FromArgb(255, 228, 220);
     private static readonly Color BlurryForeColor = Color.FromArgb(140, 40, 0);
+    private static readonly Color ScreenshotBackColor = Color.FromArgb(226, 232, 255);
+    private static readonly Color ScreenshotForeColor = Color.FromArgb(30, 50, 140);
 
     private readonly AppSettings _settings = AppSettings.Load();
     private readonly List<ImageFile> _files = [];
@@ -20,6 +22,7 @@ public partial class MainForm : Form
 
     private DuplicateReport? _duplicates;
     private BlurReport? _blur;
+    private ScreenshotReport? _screenshots;
     private Font? _bestFont;
 
     private string? _currentFolder;
@@ -103,6 +106,7 @@ public partial class MainForm : Form
         _files.Remove(file);
         _duplicates = _duplicates?.Without(file);
         _blur = _blur?.Without(file);
+        _screenshots = _screenshots?.Without(file);
         RefreshList();
 
         if (imageListView.Items.Count > 0)
@@ -131,6 +135,7 @@ public partial class MainForm : Form
         _files.Clear();
         _duplicates = null;
         _blur = null;
+        _screenshots = null;
         onlyFlaggedCheckBox.Checked = false;
         RefreshList();
         ClearPreview();
@@ -195,6 +200,29 @@ public partial class MainForm : Form
                 RefreshList();
                 statusLabel.Text = DescribeBlur(report);
             });
+    }
+
+    private async void FindScreenshotsMenuItem_Click(object? sender, EventArgs e)
+    {
+        await RunAnalysisAsync(
+            "Finding screenshots",
+            (progress, token) => new ScreenshotDetector().AnalyseAsync(_files.ToArray(), progress, token),
+            report =>
+            {
+                _screenshots = report;
+                RefreshList();
+                statusLabel.Text = DescribeScreenshots(report);
+            });
+    }
+
+    private static string DescribeScreenshots(ScreenshotReport report)
+    {
+        var text = $"{report.CountScreenshots():N0} of {report.FilesAnalysed:N0} image(s) look like screenshots.";
+        if (report.FilesUndecodable > 0)
+        {
+            text += $" {report.FilesUndecodable:N0} file(s) could not be decoded.";
+        }
+        return text;
     }
 
     private void BlurThresholdMenuItem_Click(object? sender, EventArgs e)
@@ -325,8 +353,9 @@ public partial class MainForm : Form
     {
         var duplicates = _duplicates;
         var blur = _blur;
+        var screenshots = _screenshots;
         double threshold = _settings.BlurThreshold;
-        bool hasResults = duplicates is not null || blur is not null;
+        bool hasResults = duplicates is not null || blur is not null || screenshots is not null;
         bool onlyFlagged = onlyFlaggedCheckBox.Checked && hasResults;
 
         imageListView.BeginUpdate();
@@ -354,19 +383,24 @@ public partial class MainForm : Form
                         match.IsBest ? "Best quality - keep" : match.IsExact ? "Exact duplicate" : "Similar"
                     };
                     bool blurry = blur?.IsBlurry(file, threshold) == true;
+                    bool screenshot = screenshots?.IsScreenshot(file) == true;
                     if (blurry)
                     {
                         issues.Add("Blurry");
                     }
+                    if (screenshot)
+                    {
+                        issues.Add("Screenshot");
+                    }
 
                     var item = CreateItem(file, issues, match.Quality?.Sharpness ?? SharpnessOf(blur, file));
                     item.Group = listGroup;
-                    Style(item, best: match.IsBest, blurry);
+                    Style(item, best: match.IsBest, blurry, screenshot);
                     items.Add(item);
                 }
             }
 
-            if (!onlyFlagged || blur is not null)
+            if (!onlyFlagged || blur is not null || screenshots is not null)
             {
                 restGroup = new ListViewGroup("Not duplicated");
                 imageListView.Groups.Add(restGroup);
@@ -381,14 +415,19 @@ public partial class MainForm : Form
             }
 
             bool blurry = blur?.IsBlurry(file, threshold) == true;
-            if (onlyFlagged && !blurry)
+            bool screenshot = screenshots?.IsScreenshot(file) == true;
+            if (onlyFlagged && !blurry && !screenshot)
             {
                 continue;
             }
 
-            var item = CreateItem(file, blurry ? ["Blurry"] : [], SharpnessOf(blur, file));
+            var issues = new List<string>(2);
+            if (blurry) issues.Add("Blurry");
+            if (screenshot) issues.Add("Screenshot");
+
+            var item = CreateItem(file, issues, SharpnessOf(blur, file));
             item.Group = restGroup;
-            Style(item, best: false, blurry);
+            Style(item, best: false, blurry, screenshot);
             items.Add(item);
         }
 
@@ -402,7 +441,7 @@ public partial class MainForm : Form
     private static double? SharpnessOf(BlurReport? blur, ImageFile file) =>
         blur is not null && blur.Sharpness.TryGetValue(file, out var s) ? s : null;
 
-    private void Style(ListViewItem item, bool best, bool blurry)
+    private void Style(ListViewItem item, bool best, bool blurry, bool screenshot)
     {
         if (best)
         {
@@ -415,6 +454,11 @@ public partial class MainForm : Form
             item.BackColor = BlurryBackColor;
             item.ForeColor = BlurryForeColor;
         }
+        else if (screenshot)
+        {
+            item.BackColor = ScreenshotBackColor;
+            item.ForeColor = ScreenshotForeColor;
+        }
     }
 
     private ListViewItem CreateItem(ImageFile file, IReadOnlyList<string> issues, double? sharpness)
@@ -425,10 +469,20 @@ public partial class MainForm : Form
         item.SubItems.Add(string.Join(", ", issues));
 
         var quality = _duplicates?.Matches.GetValueOrDefault(file)?.Quality;
-        string qualityText = quality is not null
-            ? $"{quality.Width}x{quality.Height}, sharpness {quality.Sharpness:0}"
-            : sharpness is { } s ? $"sharpness {s:0}" : "";
-        item.SubItems.Add(qualityText);
+        var details = new List<string>(3);
+        if (quality is not null)
+        {
+            details.Add($"{quality.Width}x{quality.Height}, sharpness {quality.Sharpness:0}");
+        }
+        else if (sharpness is { } s)
+        {
+            details.Add($"sharpness {s:0}");
+        }
+        if (_screenshots?.Features.TryGetValue(file, out var features) == true)
+        {
+            details.Add(features.Describe());
+        }
+        item.SubItems.Add(string.Join("; ", details));
         return item;
     }
 
@@ -462,6 +516,7 @@ public partial class MainForm : Form
         openFolderMenuItem.Enabled = !IsBusy;
         findDuplicatesMenuItem.Enabled = canAnalyse;
         findBlurryMenuItem.Enabled = canAnalyse;
+        findScreenshotsMenuItem.Enabled = canAnalyse;
         deleteMenuItem.Enabled = !IsBusy && imageListView.SelectedItems.Count > 0;
     }
 

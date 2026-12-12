@@ -26,6 +26,7 @@ partial class MainForm
         analyseMenuItem = new ToolStripMenuItem();
         findDuplicatesMenuItem = new ToolStripMenuItem();
         findBlurryMenuItem = new ToolStripMenuItem();
+        findScreenshotsMenuItem = new ToolStripMenuItem();
         analyseSeparator = new ToolStripSeparator();
         blurThresholdMenuItem = new ToolStripMenuItem();
         topPanel = new TableLayoutPanel();
@@ -92,7 +93,7 @@ partial class MainForm
         //
         // analyseMenuItem
         //
-        analyseMenuItem.DropDownItems.AddRange(new ToolStripItem[] { findDuplicatesMenuItem, findBlurryMenuItem, analyseSeparator, blurThresholdMenuItem });
+        analyseMenuItem.DropDownItems.AddRange(new ToolStripItem[] { findDuplicatesMenuItem, findBlurryMenuItem, findScreenshotsMenuItem, analyseSeparator, blurThresholdMenuItem });
         analyseMenuItem.Name = "analyseMenuItem";
         analyseMenuItem.Text = "&Analyse";
         //
@@ -109,6 +110,13 @@ partial class MainForm
         findBlurryMenuItem.ShortcutKeys = Keys.Control | Keys.B;
         findBlurryMenuItem.Text = "Find &Blurry Images";
         findBlurryMenuItem.Click += FindBlurryMenuItem_Click;
+        //
+        // findScreenshotsMenuItem
+        //
+        findScreenshotsMenuItem.Name = "findScreenshotsMenuItem";
+        findScreenshotsMenuItem.ShortcutKeys = Keys.Control | Keys.Shift | Keys.S;
+        findScreenshotsMenuItem.Text = "Find &Screenshots";
+        findScreenshotsMenuItem.Click += FindScreenshotsMenuItem_Click;
         //
         // analyseSeparator
         //
@@ -212,7 +220,7 @@ partial class MainForm
         issueColumn.Text = "Issue";
         issueColumn.Width = 130;
         qualityColumn.Text = "Quality";
-        qualityColumn.Width = 170;
+        qualityColumn.Width = 320;
         //
         // previewPictureBox
         //
@@ -282,6 +290,7 @@ partial class MainForm
     private ToolStripMenuItem analyseMenuItem;
     private ToolStripMenuItem findDuplicatesMenuItem;
     private ToolStripMenuItem findBlurryMenuItem;
+    private ToolStripMenuItem findScreenshotsMenuItem;
     private ToolStripSeparator analyseSeparator;
     private ToolStripMenuItem blurThresholdMenuItem;
     private TableLayoutPanel topPanel;
