@@ -1,0 +1,162 @@
+using System.Drawing.Imaging;
+using SkiaSharp;
+
+namespace ImageProcessor.Imaging;
+
+/// <summary>
+/// Decodes image files via SkiaSharp. Used for previews now and for
+/// pixel-level analysis (hashing, blur detection) later.
+/// </summary>
+public static class ImageDecoder
+{
+    /// <summary>
+    /// Decodes an image, optionally downscaled so its longest side is at most
+    /// <paramref name="maxDimension"/> pixels, with EXIF orientation applied.
+    /// Returns null if the file cannot be decoded.
+    /// </summary>
+    public static SKBitmap? Decode(string path, int maxDimension = 0, CancellationToken cancellationToken = default)
+    {
+        using var stream = File.OpenRead(path);
+        using var codec = SKCodec.Create(stream);
+        if (codec is null)
+        {
+            return null;
+        }
+
+        cancellationToken.ThrowIfCancellationRequested();
+
+        var info = codec.Info;
+        var targetInfo = new SKImageInfo(info.Width, info.Height, SKColorType.Bgra8888, SKAlphaType.Premul);
+
+        int longest = Math.Max(info.Width, info.Height);
+        bool needsScaling = maxDimension > 0 && longest > maxDimension;
+        if (needsScaling)
+        {
+            // JPEG decoders can decode directly at 1/2, 1/4, 1/8 size, which is far
+            // cheaper than decoding full size and resizing. Other formats return the
+            // full size here and are resized below.
+            var scaled = codec.GetScaledDimensions((float)maxDimension / longest);
+            targetInfo = targetInfo.WithSize(scaled.Width, scaled.Height);
+        }
+
+        var bitmap = new SKBitmap(targetInfo);
+        var result = codec.GetPixels(targetInfo, bitmap.GetPixels());
+        if (result is not (SKCodecResult.Success or SKCodecResult.IncompleteInput))
+        {
+            bitmap.Dispose();
+            return null;
+        }
+
+        cancellationToken.ThrowIfCancellationRequested();
+
+        if (needsScaling && Math.Max(bitmap.Width, bitmap.Height) > maxDimension)
+        {
+            double scale = (double)maxDimension / Math.Max(bitmap.Width, bitmap.Height);
+            var size = new SKSizeI(
+                Math.Max(1, (int)Math.Round(bitmap.Width * scale)),
+                Math.Max(1, (int)Math.Round(bitmap.Height * scale)));
+            var resized = bitmap.Resize(size, new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.Linear));
+            bitmap.Dispose();
+            if (resized is null)
+            {
+                return null;
+            }
+            bitmap = resized;
+        }
+
+        cancellationToken.ThrowIfCancellationRequested();
+
+        return ApplyOrientation(bitmap, codec.EncodedOrigin);
+    }
+
+    /// <summary>
+    /// Decodes an image into a GDI+ <see cref="Bitmap"/> suitable for a PictureBox.
+    /// </summary>
+    public static Bitmap? DecodeToBitmap(string path, int maxDimension = 0, CancellationToken cancellationToken = default)
+    {
+        using var skBitmap = Decode(path, maxDimension, cancellationToken);
+        return skBitmap is null ? null : ToBitmap(skBitmap);
+    }
+
+    /// <summary>
+    /// Copies an <see cref="SKBitmap"/> into a new GDI+ bitmap.
+    /// </summary>
+    public static Bitmap ToBitmap(SKBitmap skBitmap)
+    {
+        var bitmap = new Bitmap(skBitmap.Width, skBitmap.Height, PixelFormat.Format32bppPArgb);
+        var rect = new Rectangle(0, 0, bitmap.Width, bitmap.Height);
+        var data = bitmap.LockBits(rect, ImageLockMode.WriteOnly, PixelFormat.Format32bppPArgb);
+        try
+        {
+            var dstInfo = new SKImageInfo(bitmap.Width, bitmap.Height, SKColorType.Bgra8888, SKAlphaType.Premul);
+            using var pixmap = skBitmap.PeekPixels();
+            if (pixmap is null || !pixmap.ReadPixels(dstInfo, data.Scan0, data.Stride))
+            {
+                throw new InvalidOperationException("Failed to copy pixels into GDI+ bitmap.");
+            }
+        }
+        finally
+        {
+            bitmap.UnlockBits(data);
+        }
+        return bitmap;
+    }
+
+    /// <summary>
+    /// Returns a bitmap rotated/flipped so it displays upright according to the
+    /// EXIF orientation the codec reported. Takes ownership of <paramref name="source"/>.
+    /// </summary>
+    private static SKBitmap ApplyOrientation(SKBitmap source, SKEncodedOrigin origin)
+    {
+        if (origin == SKEncodedOrigin.TopLeft)
+        {
+            return source;
+        }
+
+        bool swapAxes = origin is SKEncodedOrigin.LeftTop or SKEncodedOrigin.RightTop
+            or SKEncodedOrigin.RightBottom or SKEncodedOrigin.LeftBottom;
+        int width = swapAxes ? source.Height : source.Width;
+        int height = swapAxes ? source.Width : source.Height;
+
+        var rotated = new SKBitmap(new SKImageInfo(width, height, source.ColorType, source.AlphaType));
+        using (var canvas = new SKCanvas(rotated))
+        {
+            // Canvas transforms compose so the last call applies to the source first.
+            switch (origin)
+            {
+                case SKEncodedOrigin.TopRight:      // mirror horizontal
+                    canvas.Scale(-1, 1, width / 2f, 0);
+                    break;
+                case SKEncodedOrigin.BottomRight:   // rotate 180
+                    canvas.RotateDegrees(180, width / 2f, height / 2f);
+                    break;
+                case SKEncodedOrigin.BottomLeft:    // mirror vertical
+                    canvas.Scale(1, -1, 0, height / 2f);
+                    break;
+                case SKEncodedOrigin.LeftTop:       // transpose
+                    canvas.Scale(-1, 1, width / 2f, 0);
+                    canvas.Translate(width, 0);
+                    canvas.RotateDegrees(90);
+                    break;
+                case SKEncodedOrigin.RightTop:      // rotate 90 CW
+                    canvas.Translate(width, 0);
+                    canvas.RotateDegrees(90);
+                    break;
+                case SKEncodedOrigin.RightBottom:   // transverse
+                    canvas.Scale(1, -1, 0, height / 2f);
+                    canvas.Translate(width, 0);
+                    canvas.RotateDegrees(90);
+                    break;
+                case SKEncodedOrigin.LeftBottom:    // rotate 270 CW
+                    canvas.Translate(0, height);
+                    canvas.RotateDegrees(-90);
+                    break;
+            }
+            // Pure rotations/flips need no filtering.
+            canvas.DrawBitmap(source, 0, 0, new SKSamplingOptions(SKFilterMode.Nearest));
+        }
+
+        source.Dispose();
+        return rotated;
+    }
+}

@@ -20,19 +20,31 @@ partial class MainForm
         menuStrip = new MenuStrip();
         fileMenuItem = new ToolStripMenuItem();
         openFolderMenuItem = new ToolStripMenuItem();
+        deleteMenuItem = new ToolStripMenuItem();
+        fileSeparator = new ToolStripSeparator();
         exitMenuItem = new ToolStripMenuItem();
+        analyseMenuItem = new ToolStripMenuItem();
+        findDuplicatesMenuItem = new ToolStripMenuItem();
+        findBlurryMenuItem = new ToolStripMenuItem();
+        analyseSeparator = new ToolStripSeparator();
+        blurThresholdMenuItem = new ToolStripMenuItem();
         topPanel = new TableLayoutPanel();
         folderLabel = new Label();
         folderTextBox = new TextBox();
         browseButton = new Button();
+        cancelButton = new Button();
+        onlyFlaggedCheckBox = new CheckBox();
         splitContainer = new SplitContainer();
         imageListView = new ListView();
         nameColumn = new ColumnHeader();
         sizeColumn = new ColumnHeader();
         modifiedColumn = new ColumnHeader();
+        issueColumn = new ColumnHeader();
+        qualityColumn = new ColumnHeader();
         previewPictureBox = new PictureBox();
         statusStrip = new StatusStrip();
         statusLabel = new ToolStripStatusLabel();
+        progressBar = new ToolStripProgressBar();
         menuStrip.SuspendLayout();
         topPanel.SuspendLayout();
         ((System.ComponentModel.ISupportInitialize)splitContainer).BeginInit();
@@ -45,12 +57,12 @@ partial class MainForm
         //
         // menuStrip
         //
-        menuStrip.Items.AddRange(new ToolStripItem[] { fileMenuItem });
+        menuStrip.Items.AddRange(new ToolStripItem[] { fileMenuItem, analyseMenuItem });
         menuStrip.Name = "menuStrip";
         //
         // fileMenuItem
         //
-        fileMenuItem.DropDownItems.AddRange(new ToolStripItem[] { openFolderMenuItem, exitMenuItem });
+        fileMenuItem.DropDownItems.AddRange(new ToolStripItem[] { openFolderMenuItem, deleteMenuItem, fileSeparator, exitMenuItem });
         fileMenuItem.Name = "fileMenuItem";
         fileMenuItem.Text = "&File";
         //
@@ -61,22 +73,67 @@ partial class MainForm
         openFolderMenuItem.Text = "&Open Folder...";
         openFolderMenuItem.Click += BrowseButton_Click;
         //
+        // deleteMenuItem
+        //
+        deleteMenuItem.Name = "deleteMenuItem";
+        deleteMenuItem.ShortcutKeys = Keys.Delete;
+        deleteMenuItem.Text = "Move to &Recycle Bin";
+        deleteMenuItem.Click += DeleteMenuItem_Click;
+        //
+        // fileSeparator
+        //
+        fileSeparator.Name = "fileSeparator";
+        //
         // exitMenuItem
         //
         exitMenuItem.Name = "exitMenuItem";
         exitMenuItem.Text = "E&xit";
         exitMenuItem.Click += ExitMenuItem_Click;
         //
+        // analyseMenuItem
+        //
+        analyseMenuItem.DropDownItems.AddRange(new ToolStripItem[] { findDuplicatesMenuItem, findBlurryMenuItem, analyseSeparator, blurThresholdMenuItem });
+        analyseMenuItem.Name = "analyseMenuItem";
+        analyseMenuItem.Text = "&Analyse";
+        //
+        // findDuplicatesMenuItem
+        //
+        findDuplicatesMenuItem.Name = "findDuplicatesMenuItem";
+        findDuplicatesMenuItem.ShortcutKeys = Keys.Control | Keys.D;
+        findDuplicatesMenuItem.Text = "Find &Duplicates";
+        findDuplicatesMenuItem.Click += FindDuplicatesMenuItem_Click;
+        //
+        // findBlurryMenuItem
+        //
+        findBlurryMenuItem.Name = "findBlurryMenuItem";
+        findBlurryMenuItem.ShortcutKeys = Keys.Control | Keys.B;
+        findBlurryMenuItem.Text = "Find &Blurry Images";
+        findBlurryMenuItem.Click += FindBlurryMenuItem_Click;
+        //
+        // analyseSeparator
+        //
+        analyseSeparator.Name = "analyseSeparator";
+        //
+        // blurThresholdMenuItem
+        //
+        blurThresholdMenuItem.Name = "blurThresholdMenuItem";
+        blurThresholdMenuItem.Text = "Blur &Threshold...";
+        blurThresholdMenuItem.Click += BlurThresholdMenuItem_Click;
+        //
         // topPanel
         //
         topPanel.AutoSize = true;
-        topPanel.ColumnCount = 3;
+        topPanel.ColumnCount = 5;
         topPanel.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         topPanel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
+        topPanel.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        topPanel.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         topPanel.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         topPanel.Controls.Add(folderLabel, 0, 0);
         topPanel.Controls.Add(folderTextBox, 1, 0);
         topPanel.Controls.Add(browseButton, 2, 0);
+        topPanel.Controls.Add(cancelButton, 3, 0);
+        topPanel.Controls.Add(onlyFlaggedCheckBox, 4, 0);
         topPanel.Dock = DockStyle.Top;
         topPanel.Name = "topPanel";
         topPanel.Padding = new Padding(8);
@@ -104,17 +161,37 @@ partial class MainForm
         browseButton.UseVisualStyleBackColor = true;
         browseButton.Click += BrowseButton_Click;
         //
+        // cancelButton
+        //
+        cancelButton.AutoSize = true;
+        cancelButton.Name = "cancelButton";
+        cancelButton.Text = "Cancel";
+        cancelButton.UseVisualStyleBackColor = true;
+        cancelButton.Visible = false;
+        cancelButton.Click += CancelButton_Click;
+        //
+        // onlyFlaggedCheckBox
+        //
+        onlyFlaggedCheckBox.Anchor = AnchorStyles.Left;
+        onlyFlaggedCheckBox.AutoSize = true;
+        onlyFlaggedCheckBox.Margin = new Padding(8, 3, 3, 3);
+        onlyFlaggedCheckBox.Name = "onlyFlaggedCheckBox";
+        onlyFlaggedCheckBox.Text = "Show only flagged";
+        onlyFlaggedCheckBox.UseVisualStyleBackColor = true;
+        onlyFlaggedCheckBox.Visible = false;
+        onlyFlaggedCheckBox.CheckedChanged += OnlyFlaggedCheckBox_CheckedChanged;
+        //
         // splitContainer
         //
         splitContainer.Dock = DockStyle.Fill;
         splitContainer.Name = "splitContainer";
         splitContainer.Panel1.Controls.Add(imageListView);
         splitContainer.Panel2.Controls.Add(previewPictureBox);
-        splitContainer.SplitterDistance = 450;
+        splitContainer.SplitterDistance = 560;
         //
         // imageListView
         //
-        imageListView.Columns.AddRange(new ColumnHeader[] { nameColumn, sizeColumn, modifiedColumn });
+        imageListView.Columns.AddRange(new ColumnHeader[] { nameColumn, sizeColumn, modifiedColumn, issueColumn, qualityColumn });
         imageListView.Dock = DockStyle.Fill;
         imageListView.FullRowSelect = true;
         imageListView.MultiSelect = false;
@@ -132,6 +209,10 @@ partial class MainForm
         sizeColumn.Width = 80;
         modifiedColumn.Text = "Modified";
         modifiedColumn.Width = 120;
+        issueColumn.Text = "Issue";
+        issueColumn.Width = 130;
+        qualityColumn.Text = "Quality";
+        qualityColumn.Width = 170;
         //
         // previewPictureBox
         //
@@ -143,13 +224,22 @@ partial class MainForm
         //
         // statusStrip
         //
-        statusStrip.Items.AddRange(new ToolStripItem[] { statusLabel });
+        statusStrip.Items.AddRange(new ToolStripItem[] { statusLabel, progressBar });
         statusStrip.Name = "statusStrip";
         //
         // statusLabel
         //
         statusLabel.Name = "statusLabel";
+        statusLabel.Spring = true;
         statusLabel.Text = "Select a folder to begin.";
+        statusLabel.TextAlign = ContentAlignment.MiddleLeft;
+        //
+        // progressBar
+        //
+        progressBar.Name = "progressBar";
+        progressBar.Size = new Size(150, 16);
+        progressBar.Style = ProgressBarStyle.Marquee;
+        progressBar.Visible = false;
         //
         // MainForm
         //
@@ -165,6 +255,7 @@ partial class MainForm
         Name = "MainForm";
         StartPosition = FormStartPosition.CenterScreen;
         Text = "Image Processor";
+        WindowState = FormWindowState.Maximized;
         menuStrip.ResumeLayout(false);
         menuStrip.PerformLayout();
         topPanel.ResumeLayout(false);
@@ -185,17 +276,29 @@ partial class MainForm
     private MenuStrip menuStrip;
     private ToolStripMenuItem fileMenuItem;
     private ToolStripMenuItem openFolderMenuItem;
+    private ToolStripMenuItem deleteMenuItem;
+    private ToolStripSeparator fileSeparator;
     private ToolStripMenuItem exitMenuItem;
+    private ToolStripMenuItem analyseMenuItem;
+    private ToolStripMenuItem findDuplicatesMenuItem;
+    private ToolStripMenuItem findBlurryMenuItem;
+    private ToolStripSeparator analyseSeparator;
+    private ToolStripMenuItem blurThresholdMenuItem;
     private TableLayoutPanel topPanel;
     private Label folderLabel;
     private TextBox folderTextBox;
     private Button browseButton;
+    private Button cancelButton;
+    private CheckBox onlyFlaggedCheckBox;
     private SplitContainer splitContainer;
     private ListView imageListView;
     private ColumnHeader nameColumn;
     private ColumnHeader sizeColumn;
     private ColumnHeader modifiedColumn;
+    private ColumnHeader issueColumn;
+    private ColumnHeader qualityColumn;
     private PictureBox previewPictureBox;
     private StatusStrip statusStrip;
     private ToolStripStatusLabel statusLabel;
+    private ToolStripProgressBar progressBar;
 }

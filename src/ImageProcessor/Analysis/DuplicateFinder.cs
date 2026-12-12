@@ -1,0 +1,268 @@
+using System.Security.Cryptography;
+using ImageProcessor.Scanning;
+
+namespace ImageProcessor.Analysis;
+
+public enum DuplicateKind
+{
+    /// <summary>Every file in the group is byte-for-byte identical.</summary>
+    Exact,
+    /// <summary>Files look the same but differ in bytes (re-saved, resized, recompressed).</summary>
+    Similar,
+}
+
+/// <summary>
+/// A set of two or more files that duplicate each other. <see cref="Files"/> is
+/// ordered best quality first, so <see cref="Best"/> is the one worth keeping.
+/// </summary>
+public sealed record DuplicateGroup(int Id, DuplicateKind Kind, IReadOnlyList<ImageFile> Files)
+{
+    public ImageFile Best => Files[0];
+}
+
+/// <summary>
+/// How one file relates to its group. <see cref="IsExact"/> is true when at least
+/// one other member is byte-identical to it. <see cref="Quality"/> is null when
+/// the file could not be decoded.
+/// </summary>
+public sealed record DuplicateMatch(DuplicateGroup Group, bool IsExact, bool IsBest, ImageQuality? Quality, string? ContentHash);
+
+public sealed record DuplicateReport(
+    IReadOnlyList<DuplicateGroup> Groups,
+    IReadOnlyDictionary<ImageFile, DuplicateMatch> Matches,
+    int FilesAnalysed,
+    int FilesUndecodable)
+{
+    /// <summary>
+    /// Returns the report with <paramref name="file"/> removed (e.g. after deletion).
+    /// Its group is re-ranked; a group left with one member is dissolved.
+    /// </summary>
+    public DuplicateReport Without(ImageFile file)
+    {
+        if (!Matches.TryGetValue(file, out var removed))
+        {
+            return this with { FilesAnalysed = Math.Max(0, FilesAnalysed - 1) };
+        }
+
+        var groups = new List<DuplicateGroup>(Groups.Count);
+        var matches = new Dictionary<ImageFile, DuplicateMatch>(Matches);
+        matches.Remove(file);
+
+        foreach (var group in Groups)
+        {
+            if (group != removed.Group)
+            {
+                groups.Add(group);
+                continue;
+            }
+
+            var remaining = group.Files.Where(f => f != file).ToList();
+            if (remaining.Count < 2)
+            {
+                foreach (var f in remaining) matches.Remove(f);
+                continue;
+            }
+
+            var hashes = remaining.Select(f => matches[f].ContentHash).ToList();
+            bool allExact = hashes.All(h => h is not null && h == hashes[0]);
+            var newGroup = new DuplicateGroup(group.Id, allExact ? DuplicateKind.Exact : DuplicateKind.Similar, remaining);
+            groups.Add(newGroup);
+
+            for (int i = 0; i < remaining.Count; i++)
+            {
+                var f = remaining[i];
+                string? hash = matches[f].ContentHash;
+                bool hasTwin = hash is not null && remaining.Any(o => o != f && matches[o].ContentHash == hash);
+                matches[f] = matches[f] with { Group = newGroup, IsExact = hasTwin, IsBest = i == 0 };
+            }
+        }
+
+        return new DuplicateReport(groups, matches, Math.Max(0, FilesAnalysed - 1), FilesUndecodable);
+    }
+}
+
+public readonly record struct AnalysisProgress(int Completed, int Total);
+
+/// <summary>
+/// Finds duplicate images. Exact duplicates are detected by SHA-256 of the file
+/// contents (only computed for files that share a length with another file).
+/// Near-duplicates are detected by perceptual hash distance. Each group is then
+/// ranked by <see cref="ImageQuality"/> to pick the best copy.
+/// </summary>
+public sealed class DuplicateFinder
+{
+    /// <summary>Maximum dHash bit distance for two images to count as similar.</summary>
+    public int SimilarityThreshold { get; init; } = 8;
+
+    public int MaxDegreeOfParallelism { get; init; } = Environment.ProcessorCount;
+
+    public Task<DuplicateReport> FindAsync(IReadOnlyList<ImageFile> files, IProgress<AnalysisProgress>? progress, CancellationToken cancellationToken)
+    {
+        return Task.Run(() => Find(files, progress, cancellationToken), cancellationToken);
+    }
+
+    private DuplicateReport Find(IReadOnlyList<ImageFile> files, IProgress<AnalysisProgress>? progress, CancellationToken cancellationToken)
+    {
+        int n = files.Count;
+        var options = new ParallelOptions
+        {
+            MaxDegreeOfParallelism = MaxDegreeOfParallelism,
+            CancellationToken = cancellationToken,
+        };
+
+        // Files that share a length with another are the only candidates for exact matches.
+        var contentCandidates = Enumerable.Range(0, n)
+            .GroupBy(i => files[i].Length)
+            .Where(g => g.Count() > 1)
+            .SelectMany(g => g)
+            .ToArray();
+
+        // Total grows once we know how many grouped files need quality measurement.
+        int total = n + contentCandidates.Length;
+        int completed = 0;
+        void Step() => progress?.Report(new AnalysisProgress(Interlocked.Increment(ref completed), total));
+
+        // Phase 1: perceptual hash for every file.
+        var perceptual = new ulong?[n];
+        Parallel.For(0, n, options, i =>
+        {
+            try
+            {
+                perceptual[i] = PerceptualHash.Compute(files[i].Path, cancellationToken);
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (Exception)
+            {
+                perceptual[i] = null;
+            }
+            Step();
+        });
+
+        // Phase 2: content hash for the candidates.
+        var content = new string?[n];
+        Parallel.ForEach(contentCandidates, options, i =>
+        {
+            try
+            {
+                using var stream = File.OpenRead(files[i].Path);
+                content[i] = Convert.ToHexString(SHA256.HashData(stream));
+            }
+            catch (Exception)
+            {
+                content[i] = null;
+            }
+            Step();
+        });
+
+        cancellationToken.ThrowIfCancellationRequested();
+
+        // Phase 3: union files that match exactly or perceptually.
+        var parent = new int[n];
+        for (int i = 0; i < n; i++) parent[i] = i;
+
+        foreach (var g in Enumerable.Range(0, n).Where(i => content[i] is not null).GroupBy(i => content[i]))
+        {
+            int first = -1;
+            foreach (int i in g)
+            {
+                if (first < 0) first = i; else Union(parent, first, i);
+            }
+        }
+
+        for (int i = 0; i < n; i++)
+        {
+            if (perceptual[i] is not { } hi) continue;
+            if ((i & 1023) == 0) cancellationToken.ThrowIfCancellationRequested();
+            for (int j = i + 1; j < n; j++)
+            {
+                if (perceptual[j] is { } hj && PerceptualHash.Distance(hi, hj) <= SimilarityThreshold)
+                {
+                    Union(parent, i, j);
+                }
+            }
+        }
+
+        var members = new Dictionary<int, List<int>>();
+        for (int i = 0; i < n; i++)
+        {
+            int root = Find(parent, i);
+            if (!members.TryGetValue(root, out var list))
+            {
+                members[root] = list = [];
+            }
+            list.Add(i);
+        }
+        var clusters = members.Values.Where(m => m.Count > 1).ToList();
+
+        // Phase 4: measure quality of every grouped file so each group can be ranked.
+        var groupedIndices = clusters.SelectMany(m => m).ToArray();
+        Interlocked.Add(ref total, groupedIndices.Length);
+        var quality = new ImageQuality?[n];
+        Parallel.ForEach(groupedIndices, options, i =>
+        {
+            try
+            {
+                quality[i] = ImageQuality.Measure(files[i].Path, files[i].Length, cancellationToken);
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (Exception)
+            {
+                quality[i] = null;
+            }
+            Step();
+        });
+
+        cancellationToken.ThrowIfCancellationRequested();
+
+        // Phase 5: build groups, best file first.
+        var groups = new List<DuplicateGroup>();
+        var matches = new Dictionary<ImageFile, DuplicateMatch>();
+        var ordered = clusters
+            .Select(m => m
+                .OrderByDescending(i => quality[i] is not null)
+                .ThenByDescending(i => quality[i])
+                .ThenBy(i => files[i].Path, StringComparer.OrdinalIgnoreCase)
+                .ToList())
+            .OrderBy(m => m.Min(i => files[i].Path), StringComparer.OrdinalIgnoreCase);
+
+        int id = 0;
+        foreach (var m in ordered)
+        {
+            id++;
+            bool allExact = m.All(i => content[i] is not null && content[i] == content[m[0]]);
+            var group = new DuplicateGroup(id, allExact ? DuplicateKind.Exact : DuplicateKind.Similar, m.Select(i => files[i]).ToList());
+            groups.Add(group);
+
+            foreach (int i in m)
+            {
+                bool hasTwin = content[i] is not null && m.Any(j => j != i && content[j] == content[i]);
+                matches[files[i]] = new DuplicateMatch(group, hasTwin, IsBest: i == m[0], quality[i], content[i]);
+            }
+        }
+
+        return new DuplicateReport(groups, matches, n, perceptual.Count(h => h is null));
+    }
+
+    private static int Find(int[] parent, int i)
+    {
+        while (parent[i] != i)
+        {
+            parent[i] = parent[parent[i]];
+            i = parent[i];
+        }
+        return i;
+    }
+
+    private static void Union(int[] parent, int a, int b)
+    {
+        a = Find(parent, a);
+        b = Find(parent, b);
+        if (a != b) parent[b] = a;
+    }
+}

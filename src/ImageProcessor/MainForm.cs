@@ -1,20 +1,54 @@
+using ImageProcessor.Analysis;
+using ImageProcessor.Imaging;
+using ImageProcessor.Scanning;
+
 namespace ImageProcessor;
 
 public partial class MainForm : Form
 {
-    private static readonly HashSet<string> ImageExtensions = new(StringComparer.OrdinalIgnoreCase)
-    {
-        ".jpg", ".jpeg", ".png", ".bmp", ".gif", ".tif", ".tiff", ".webp", ".heic"
-    };
+    /// <summary>Longest side of the decoded preview. Keeps large photos cheap to show.</summary>
+    private const int PreviewMaxDimension = 2048;
+
+    private static readonly Color BestBackColor = Color.FromArgb(220, 245, 220);
+    private static readonly Color BestForeColor = Color.FromArgb(0, 90, 0);
+    private static readonly Color BlurryBackColor = Color.FromArgb(255, 228, 220);
+    private static readonly Color BlurryForeColor = Color.FromArgb(140, 40, 0);
+
+    private readonly AppSettings _settings = AppSettings.Load();
+    private readonly List<ImageFile> _files = [];
+    private readonly string? _initialFolder;
+
+    private DuplicateReport? _duplicates;
+    private BlurReport? _blur;
+    private Font? _bestFont;
 
     private string? _currentFolder;
+    private CancellationTokenSource? _operationCts;
+    private CancellationTokenSource? _previewCts;
 
-    public MainForm()
+    public MainForm(string? initialFolder = null)
     {
+        _initialFolder = initialFolder;
         InitializeComponent();
+        UpdateCommandState();
     }
 
-    private void BrowseButton_Click(object? sender, EventArgs e)
+    private bool IsBusy => _operationCts is not null;
+
+    protected override async void OnShown(EventArgs e)
+    {
+        base.OnShown(e);
+
+        // Give the preview a third of the window; the split then scales with the window.
+        splitContainer.SplitterDistance = splitContainer.Width * 2 / 3;
+
+        if (_initialFolder is not null)
+        {
+            await LoadFolderAsync(_initialFolder);
+        }
+    }
+
+    private async void BrowseButton_Click(object? sender, EventArgs e)
     {
         using var dialog = new FolderBrowserDialog
         {
@@ -30,55 +64,460 @@ public partial class MainForm : Form
 
         if (dialog.ShowDialog(this) == DialogResult.OK)
         {
-            LoadFolder(dialog.SelectedPath);
+            await LoadFolderAsync(dialog.SelectedPath);
         }
     }
 
-    private void LoadFolder(string folder)
+    private void CancelButton_Click(object? sender, EventArgs e) => _operationCts?.Cancel();
+
+    private void DeleteMenuItem_Click(object? sender, EventArgs e) => DeleteSelected();
+
+    /// <summary>Sends the selected image to the Recycle Bin and selects the next one.</summary>
+    private void DeleteSelected()
     {
+        if (IsBusy || imageListView.SelectedItems.Count == 0)
+        {
+            return;
+        }
+
+        var item = imageListView.SelectedItems[0];
+        var file = (ImageFile)item.Tag!;
+        int index = item.Index;
+
+        _previewCts?.Cancel();
+        ClearPreview();
+
+        try
+        {
+            Microsoft.VisualBasic.FileIO.FileSystem.DeleteFile(
+                file.Path,
+                Microsoft.VisualBasic.FileIO.UIOption.OnlyErrorDialogs,
+                Microsoft.VisualBasic.FileIO.RecycleOption.SendToRecycleBin);
+        }
+        catch (Exception ex)
+        {
+            statusLabel.Text = $"Could not delete {file.RelativePath}: {ex.Message}";
+            return;
+        }
+
+        _files.Remove(file);
+        _duplicates = _duplicates?.Without(file);
+        _blur = _blur?.Without(file);
+        RefreshList();
+
+        if (imageListView.Items.Count > 0)
+        {
+            var next = imageListView.Items[Math.Min(index, imageListView.Items.Count - 1)];
+            next.Selected = true;
+            next.Focused = true;
+            next.EnsureVisible();
+        }
+
+        statusLabel.Text = $"Moved {file.RelativePath} to the Recycle Bin. {_files.Count:N0} image(s) remaining.";
+        UpdateCommandState();
+    }
+
+    private void OnlyFlaggedCheckBox_CheckedChanged(object? sender, EventArgs e) => RefreshList();
+
+    private async Task LoadFolderAsync(string folder)
+    {
+        _operationCts?.Cancel();
+        var cts = new CancellationTokenSource();
+        var token = cts.Token;
+        _operationCts = cts;
+
         _currentFolder = folder;
         folderTextBox.Text = folder;
-        imageListView.Items.Clear();
+        _files.Clear();
+        _duplicates = null;
+        _blur = null;
+        onlyFlaggedCheckBox.Checked = false;
+        RefreshList();
         ClearPreview();
+        BeginOperation(determinate: false);
 
-        var files = Directory.EnumerateFiles(folder, "*", SearchOption.AllDirectories)
-            .Where(f => ImageExtensions.Contains(Path.GetExtension(f)))
-            .OrderBy(f => f, StringComparer.OrdinalIgnoreCase)
-            .ToList();
-
-        imageListView.BeginUpdate();
-        foreach (var file in files)
+        var progress = new Progress<IReadOnlyList<ImageFile>>(batch =>
         {
-            var info = new FileInfo(file);
-            var item = new ListViewItem(Path.GetRelativePath(folder, file)) { Tag = file };
-            item.SubItems.Add(FormatSize(info.Length));
-            item.SubItems.Add(info.LastWriteTime.ToString("yyyy-MM-dd HH:mm"));
-            imageListView.Items.Add(item);
-        }
-        imageListView.EndUpdate();
+            // A batch from a superseded scan may still arrive after it was cancelled.
+            if (token.IsCancellationRequested)
+            {
+                return;
+            }
 
-        statusLabel.Text = $"{files.Count} image(s) found in {folder}";
+            _files.AddRange(batch);
+            AddItems(batch);
+            statusLabel.Text = $"Scanning... {_files.Count:N0} image(s) found";
+        });
+
+        try
+        {
+            int total = await FolderScanner.ScanAsync(folder, progress, token);
+            statusLabel.Text = $"{total:N0} image(s) found in {folder}";
+        }
+        catch (OperationCanceledException)
+        {
+            if (_operationCts == cts)
+            {
+                statusLabel.Text = $"Scan cancelled. {_files.Count:N0} image(s) listed.";
+            }
+        }
+        catch (Exception ex)
+        {
+            statusLabel.Text = $"Scan failed: {ex.Message}";
+        }
+        finally
+        {
+            EndOperation(cts);
+        }
     }
 
-    private void ImageListView_SelectedIndexChanged(object? sender, EventArgs e)
+    private async void FindDuplicatesMenuItem_Click(object? sender, EventArgs e)
     {
+        await RunAnalysisAsync(
+            "Finding duplicates",
+            (progress, token) => new DuplicateFinder().FindAsync(_files.ToArray(), progress, token),
+            report =>
+            {
+                _duplicates = report;
+                RefreshList();
+                statusLabel.Text = DescribeDuplicates(report);
+            });
+    }
+
+    private async void FindBlurryMenuItem_Click(object? sender, EventArgs e)
+    {
+        await RunAnalysisAsync(
+            "Measuring sharpness",
+            (progress, token) => new BlurDetector().AnalyseAsync(_files.ToArray(), progress, token),
+            report =>
+            {
+                _blur = report;
+                RefreshList();
+                statusLabel.Text = DescribeBlur(report);
+            });
+    }
+
+    private void BlurThresholdMenuItem_Click(object? sender, EventArgs e)
+    {
+        using var dialog = new BlurThresholdDialog(_settings.BlurThreshold);
+        if (dialog.ShowDialog(this) != DialogResult.OK || dialog.Threshold == _settings.BlurThreshold)
+        {
+            return;
+        }
+
+        _settings.BlurThreshold = dialog.Threshold;
+        try
+        {
+            _settings.Save();
+        }
+        catch (Exception ex)
+        {
+            statusLabel.Text = $"Threshold applied but could not be saved: {ex.Message}";
+            RefreshList();
+            return;
+        }
+
+        RefreshList();
+        if (_blur is not null)
+        {
+            statusLabel.Text = DescribeBlur(_blur);
+        }
+    }
+
+    /// <summary>Runs one cancellable analysis over the scanned files with a determinate progress bar.</summary>
+    private async Task RunAnalysisAsync<TReport>(
+        string verb,
+        Func<IProgress<AnalysisProgress>, CancellationToken, Task<TReport>> run,
+        Action<TReport> apply)
+    {
+        if (IsBusy || _files.Count == 0)
+        {
+            return;
+        }
+
+        var cts = new CancellationTokenSource();
+        var token = cts.Token;
+        _operationCts = cts;
+        BeginOperation(determinate: true);
+        progressBar.Maximum = _files.Count;
+        progressBar.Value = 0;
+        statusLabel.Text = $"{verb}...";
+
+        var progress = new Progress<AnalysisProgress>(p =>
+        {
+            if (token.IsCancellationRequested)
+            {
+                return;
+            }
+
+            progressBar.Maximum = p.Total;
+            progressBar.Value = Math.Min(p.Completed, p.Total);
+            statusLabel.Text = $"{verb}... {p.Completed:N0} of {p.Total:N0}";
+        });
+
+        try
+        {
+            var report = await run(progress, token);
+            apply(report);
+        }
+        catch (OperationCanceledException)
+        {
+            if (_operationCts == cts)
+            {
+                statusLabel.Text = $"{verb} cancelled.";
+            }
+        }
+        catch (Exception ex)
+        {
+            statusLabel.Text = $"{verb} failed: {ex.Message}";
+        }
+        finally
+        {
+            EndOperation(cts);
+        }
+    }
+
+    private static string DescribeDuplicates(DuplicateReport report)
+    {
+        if (report.Groups.Count == 0)
+        {
+            return $"No duplicates found among {report.FilesAnalysed:N0} image(s).";
+        }
+
+        int exact = report.Matches.Values.Count(m => m.IsExact);
+        int similar = report.Matches.Count - exact;
+        int removable = report.Matches.Count - report.Groups.Count;
+        var text = $"{report.Groups.Count:N0} duplicate group(s) covering {report.Matches.Count:N0} file(s): {exact:N0} exact copies, {similar:N0} similar. Best copy highlighted in each group; {removable:N0} file(s) could be removed.";
+        if (report.FilesUndecodable > 0)
+        {
+            text += $" {report.FilesUndecodable:N0} file(s) could not be decoded.";
+        }
+        return text;
+    }
+
+    private string DescribeBlur(BlurReport report)
+    {
+        int blurry = report.CountBlurry(_settings.BlurThreshold);
+        var text = $"{blurry:N0} of {report.FilesAnalysed:N0} image(s) look blurry (sharpness below {_settings.BlurThreshold:0}).";
+        if (report.FilesUndecodable > 0)
+        {
+            text += $" {report.FilesUndecodable:N0} file(s) could not be decoded.";
+        }
+        return text;
+    }
+
+    /// <summary>Appends newly scanned files to the plain (ungrouped) list.</summary>
+    private void AddItems(IReadOnlyList<ImageFile> files)
+    {
+        var items = new ListViewItem[files.Count];
+        for (int i = 0; i < files.Count; i++)
+        {
+            items[i] = CreateItem(files[i], [], null);
+        }
+
+        imageListView.BeginUpdate();
+        imageListView.Items.AddRange(items);
+        imageListView.EndUpdate();
+    }
+
+    /// <summary>Rebuilds the list from <see cref="_files"/>, applying whichever analysis reports exist.</summary>
+    private void RefreshList()
+    {
+        var duplicates = _duplicates;
+        var blur = _blur;
+        double threshold = _settings.BlurThreshold;
+        bool hasResults = duplicates is not null || blur is not null;
+        bool onlyFlagged = onlyFlaggedCheckBox.Checked && hasResults;
+
+        imageListView.BeginUpdate();
+        imageListView.Items.Clear();
+        imageListView.Groups.Clear();
+        imageListView.ShowGroups = duplicates is not null;
+
+        var items = new List<ListViewItem>(_files.Count);
+        ListViewGroup? restGroup = null;
+
+        if (duplicates is not null)
+        {
+            // Grouped files first, in rank order (best first), so the ranking is visible.
+            foreach (var group in duplicates.Groups)
+            {
+                string kind = group.Kind == DuplicateKind.Exact ? "exact copies" : "similar images";
+                var listGroup = new ListViewGroup($"Duplicate group {group.Id}: {group.Files.Count} {kind}");
+                imageListView.Groups.Add(listGroup);
+
+                foreach (var file in group.Files)
+                {
+                    var match = duplicates.Matches[file];
+                    var issues = new List<string>
+                    {
+                        match.IsBest ? "Best quality - keep" : match.IsExact ? "Exact duplicate" : "Similar"
+                    };
+                    bool blurry = blur?.IsBlurry(file, threshold) == true;
+                    if (blurry)
+                    {
+                        issues.Add("Blurry");
+                    }
+
+                    var item = CreateItem(file, issues, match.Quality?.Sharpness ?? SharpnessOf(blur, file));
+                    item.Group = listGroup;
+                    Style(item, best: match.IsBest, blurry);
+                    items.Add(item);
+                }
+            }
+
+            if (!onlyFlagged || blur is not null)
+            {
+                restGroup = new ListViewGroup("Not duplicated");
+                imageListView.Groups.Add(restGroup);
+            }
+        }
+
+        foreach (var file in _files)
+        {
+            if (duplicates?.Matches.ContainsKey(file) == true)
+            {
+                continue;
+            }
+
+            bool blurry = blur?.IsBlurry(file, threshold) == true;
+            if (onlyFlagged && !blurry)
+            {
+                continue;
+            }
+
+            var item = CreateItem(file, blurry ? ["Blurry"] : [], SharpnessOf(blur, file));
+            item.Group = restGroup;
+            Style(item, best: false, blurry);
+            items.Add(item);
+        }
+
+        imageListView.Items.AddRange(items.ToArray());
+        imageListView.EndUpdate();
+
+        onlyFlaggedCheckBox.Visible = hasResults;
         ClearPreview();
+    }
+
+    private static double? SharpnessOf(BlurReport? blur, ImageFile file) =>
+        blur is not null && blur.Sharpness.TryGetValue(file, out var s) ? s : null;
+
+    private void Style(ListViewItem item, bool best, bool blurry)
+    {
+        if (best)
+        {
+            item.Font = _bestFont ??= new Font(imageListView.Font, FontStyle.Bold);
+            item.BackColor = BestBackColor;
+            item.ForeColor = BestForeColor;
+        }
+        else if (blurry)
+        {
+            item.BackColor = BlurryBackColor;
+            item.ForeColor = BlurryForeColor;
+        }
+    }
+
+    private ListViewItem CreateItem(ImageFile file, IReadOnlyList<string> issues, double? sharpness)
+    {
+        var item = new ListViewItem(file.RelativePath) { Tag = file };
+        item.SubItems.Add(FormatSize(file.Length));
+        item.SubItems.Add(file.LastWriteTime.ToString("yyyy-MM-dd HH:mm"));
+        item.SubItems.Add(string.Join(", ", issues));
+
+        var quality = _duplicates?.Matches.GetValueOrDefault(file)?.Quality;
+        string qualityText = quality is not null
+            ? $"{quality.Width}x{quality.Height}, sharpness {quality.Sharpness:0}"
+            : sharpness is { } s ? $"sharpness {s:0}" : "";
+        item.SubItems.Add(qualityText);
+        return item;
+    }
+
+    private void BeginOperation(bool determinate)
+    {
+        progressBar.Style = determinate ? ProgressBarStyle.Blocks : ProgressBarStyle.Marquee;
+        progressBar.Visible = true;
+        cancelButton.Visible = true;
+        UseWaitCursor = true;
+        UpdateCommandState();
+    }
+
+    private void EndOperation(CancellationTokenSource cts)
+    {
+        if (_operationCts != cts)
+        {
+            return; // superseded by a newer operation, which owns the UI state now
+        }
+
+        _operationCts = null;
+        progressBar.Visible = false;
+        cancelButton.Visible = false;
+        UseWaitCursor = false;
+        UpdateCommandState();
+    }
+
+    private void UpdateCommandState()
+    {
+        bool canAnalyse = !IsBusy && _files.Count > 0;
+        browseButton.Enabled = !IsBusy;
+        openFolderMenuItem.Enabled = !IsBusy;
+        findDuplicatesMenuItem.Enabled = canAnalyse;
+        findBlurryMenuItem.Enabled = canAnalyse;
+        deleteMenuItem.Enabled = !IsBusy && imageListView.SelectedItems.Count > 0;
+    }
+
+    private async void ImageListView_SelectedIndexChanged(object? sender, EventArgs e)
+    {
+        _previewCts?.Cancel();
+        ClearPreview();
+        UpdateCommandState();
 
         if (imageListView.SelectedItems.Count == 0)
         {
             return;
         }
 
-        var path = (string)imageListView.SelectedItems[0].Tag!;
+        var file = (ImageFile)imageListView.SelectedItems[0].Tag!;
+        var cts = new CancellationTokenSource();
+        var token = cts.Token;
+        _previewCts = cts;
+
+        Bitmap? bitmap = null;
         try
         {
-            // Load from a stream so the file is not locked while displayed.
-            using var stream = File.OpenRead(path);
-            previewPictureBox.Image = Image.FromStream(stream);
+            bitmap = await Task.Run(() => ImageDecoder.DecodeToBitmap(file.Path, PreviewMaxDimension, token), token);
+
+            if (token.IsCancellationRequested)
+            {
+                return;
+            }
+
+            if (bitmap is null)
+            {
+                statusLabel.Text = $"Could not decode {file.RelativePath}";
+                return;
+            }
+
+            previewPictureBox.Image = bitmap;
+            bitmap = null; // now owned by the picture box
+        }
+        catch (OperationCanceledException)
+        {
+            // Selection moved on; nothing to show.
         }
         catch (Exception ex)
         {
-            statusLabel.Text = $"Could not load preview: {ex.Message}";
+            if (!token.IsCancellationRequested)
+            {
+                statusLabel.Text = $"Could not load preview: {ex.Message}";
+            }
+        }
+        finally
+        {
+            bitmap?.Dispose();
+            if (_previewCts == cts)
+            {
+                _previewCts = null;
+            }
         }
     }
 
@@ -90,6 +529,13 @@ public partial class MainForm : Form
     }
 
     private void ExitMenuItem_Click(object? sender, EventArgs e) => Close();
+
+    protected override void OnFormClosing(FormClosingEventArgs e)
+    {
+        _operationCts?.Cancel();
+        _previewCts?.Cancel();
+        base.OnFormClosing(e);
+    }
 
     private static string FormatSize(long bytes)
     {
