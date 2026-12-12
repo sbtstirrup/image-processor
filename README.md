@@ -5,6 +5,10 @@ A Windows Forms (.NET 10, Windows 10 SDK 19041 or later) desktop app for tidying
 ## Current features
 
 - Scan a folder (recursively) for images and videos on a background thread, with progress and cancel
+- Every analysis below runs automatically once the scan finishes, cheapest first (Live Photo clips,
+  duplicates, blur, screenshots, readability), with a "Step n of 5" progress line and a one-line
+  summary at the end. Cancel stops the sequence. Analyse > Run All Analyses (F5) repeats it; the
+  individual menu items still re-run one analysis on its own.
 - Preview the selected image, decoded via SkiaSharp with EXIF orientation applied
 - Preview the selected video as its middle frame with a caption showing duration, size and frame
   rate. Frames come from Windows Media Foundation through the WinRT media editing API, so the

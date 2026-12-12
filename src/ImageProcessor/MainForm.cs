@@ -32,6 +32,7 @@ public partial class MainForm : Form
     private Font? _bestFont;
 
     private string? _currentFolder;
+    private bool _runningAll;
     private CancellationTokenSource? _operationCts;
     private CancellationTokenSource? _previewCts;
 
@@ -84,7 +85,7 @@ public partial class MainForm : Form
     /// <summary>Sends the selected image to the Recycle Bin and selects the next one.</summary>
     private void DeleteSelected()
     {
-        if (IsBusy || imageListView.SelectedItems.Count == 0)
+        if (IsBusy || _runningAll || imageListView.SelectedItems.Count == 0)
         {
             return;
         }
@@ -157,17 +158,19 @@ public partial class MainForm : Form
             statusLabel.Text = $"Scanning... {_files.Count:N0} file(s) found";
         });
 
+        bool scanned = false;
         try
         {
             int total = await FolderScanner.ScanAsync(folder, progress, token);
             int videos = _files.Count(f => f.IsVideo);
             statusLabel.Text = $"{total - videos:N0} image(s) and {videos:N0} video(s) found in {folder}";
+            scanned = true;
         }
         catch (OperationCanceledException)
         {
             if (_operationCts == cts)
             {
-                statusLabel.Text = $"Scan cancelled. {_files.Count:N0} image(s) listed.";
+                statusLabel.Text = $"Scan cancelled. {_files.Count:N0} file(s) listed.";
             }
         }
         catch (Exception ex)
@@ -178,84 +181,160 @@ public partial class MainForm : Form
         {
             EndOperation(cts);
         }
+
+        if (scanned && _operationCts is null && _files.Count > 0)
+        {
+            await RunAllAnalysesAsync();
+        }
     }
 
-    private async void FindDuplicatesMenuItem_Click(object? sender, EventArgs e)
-    {
-        await RunAnalysisAsync(
-            "Finding duplicates",
-            (progress, token) => new DuplicateFinder().FindAsync(_files.ToArray(), progress, token),
-            report =>
-            {
-                _duplicates = report;
-                RefreshList();
-                statusLabel.Text = DescribeDuplicates(report)
-                    + (_files.Any(f => f.IsVideo) ? " Videos were compared for exact copies only." : "");
-            },
-            imagesOnly: false);
-    }
+    private async void RunAllMenuItem_Click(object? sender, EventArgs e) => await RunAllAnalysesAsync();
 
-    private async void FindBlurryMenuItem_Click(object? sender, EventArgs e)
-    {
-        await RunAnalysisAsync(
-            "Measuring sharpness",
-            (progress, token) => new BlurDetector().AnalyseAsync(ImageFiles, progress, token),
-            report =>
-            {
-                _blur = report;
-                RefreshList();
-                statusLabel.Text = DescribeBlur(report);
-            });
-    }
+    private async void FindDuplicatesMenuItem_Click(object? sender, EventArgs e) => await FindDuplicatesAsync();
 
-    private async void FindScreenshotsMenuItem_Click(object? sender, EventArgs e)
-    {
-        await RunAnalysisAsync(
-            "Finding screenshots",
-            (progress, token) => new ScreenshotDetector().AnalyseAsync(ImageFiles, progress, token),
-            report =>
-            {
-                _screenshots = report;
-                RefreshList();
-                statusLabel.Text = DescribeScreenshots(report);
-            });
-    }
+    private async void FindBlurryMenuItem_Click(object? sender, EventArgs e) => await FindBlurryAsync();
 
-    private async void FindUnreadableMenuItem_Click(object? sender, EventArgs e)
-    {
-        await RunAnalysisAsync(
-            "Checking readability",
-            (progress, token) => new ReadabilityChecker().AnalyseAsync(_files.ToArray(), progress, token),
-            report =>
-            {
-                _readability = report;
-                RefreshList();
-                statusLabel.Text = report.Problems.Count == 0
-                    ? $"All {report.FilesAnalysed:N0} file(s) can be decoded."
-                    : $"{report.Problems.Count:N0} of {report.FilesAnalysed:N0} file(s) cannot be shown. See the Issue column for the reason.";
-            },
-            imagesOnly: false);
-    }
+    private async void FindScreenshotsMenuItem_Click(object? sender, EventArgs e) => await FindScreenshotsAsync();
+
+    private async void FindUnreadableMenuItem_Click(object? sender, EventArgs e) => await FindUnreadableAsync();
 
     private async void FindLivePhotosMenuItem_Click(object? sender, EventArgs e)
     {
-        if (IsBusy || !_files.Any(f => f.IsVideo))
+        if (!IsBusy && !_files.Any(f => f.IsVideo))
         {
-            if (!IsBusy) statusLabel.Text = "No videos in this folder.";
+            statusLabel.Text = "No videos in this folder.";
+            return;
+        }
+        await FindLivePhotosAsync();
+    }
+
+    /// <summary>
+    /// Runs every analysis in turn, cheapest first, so results appear progressively.
+    /// Cancelling the current step stops the sequence.
+    /// </summary>
+    private async Task RunAllAnalysesAsync()
+    {
+        if (_runningAll || IsBusy || _files.Count == 0)
+        {
             return;
         }
 
-        await RunAnalysisAsync(
-            "Finding Live Photo clips",
-            (progress, token) => new LivePhotoDetector().AnalyseAsync(_files.ToArray(), progress, token),
-            report =>
+        _runningAll = true;
+        UpdateCommandState();
+        try
+        {
+            var steps = new List<Func<string, Task<bool>>>();
+            if (_files.Any(f => f.IsVideo))
             {
-                _livePhotos = report;
-                RefreshList();
-                statusLabel.Text = DescribeLivePhotos(report);
-            },
-            imagesOnly: false);
+                steps.Add(FindLivePhotosAsync);
+            }
+            steps.Add(FindDuplicatesAsync);
+            steps.Add(FindBlurryAsync);
+            steps.Add(FindScreenshotsAsync);
+            steps.Add(FindUnreadableAsync);
+
+            for (int i = 0; i < steps.Count; i++)
+            {
+                bool completed = await steps[i]($"Step {i + 1} of {steps.Count}: ");
+                if (!completed)
+                {
+                    statusLabel.Text = $"Analysis cancelled after step {i} of {steps.Count}. {SummariseResults()}";
+                    return;
+                }
+            }
+
+            statusLabel.Text = $"Analysis complete. {SummariseResults()}";
+        }
+        finally
+        {
+            _runningAll = false;
+            UpdateCommandState();
+        }
     }
+
+    /// <summary>One line with the headline count from every analysis that has run.</summary>
+    private string SummariseResults()
+    {
+        var parts = new List<string>();
+        if (_duplicates is not null)
+        {
+            parts.Add($"{_duplicates.Groups.Count:N0} duplicate group(s)");
+        }
+        if (_blur is not null)
+        {
+            parts.Add($"{_blur.CountBlurry(_settings.BlurThreshold):N0} blurry");
+        }
+        if (_screenshots is not null)
+        {
+            parts.Add($"{_screenshots.CountScreenshots():N0} screenshot(s)");
+        }
+        if (_readability is not null)
+        {
+            parts.Add($"{_readability.Problems.Count:N0} unreadable");
+        }
+        if (_livePhotos is not null)
+        {
+            var removable = _livePhotos.ClipsWithPhoto.ToList();
+            parts.Add($"{_livePhotos.Clips.Count:N0} Live Photo clip(s) of which {removable.Count:N0} removable ({FormatSize(removable.Sum(f => f.Length))})");
+        }
+        return parts.Count == 0 ? "" : string.Join(", ", parts) + ". Flagged rows are tinted; tick \"Show only flagged\" to focus on them.";
+    }
+
+    private Task<bool> FindDuplicatesAsync(string prefix = "") => RunAnalysisAsync(
+        prefix + "Finding duplicates",
+        (progress, token) => new DuplicateFinder().FindAsync(_files.ToArray(), progress, token),
+        report =>
+        {
+            _duplicates = report;
+            RefreshList();
+            statusLabel.Text = DescribeDuplicates(report)
+                + (_files.Any(f => f.IsVideo) ? " Videos were compared for exact copies only." : "");
+        },
+        imagesOnly: false);
+
+    private Task<bool> FindBlurryAsync(string prefix = "") => RunAnalysisAsync(
+        prefix + "Measuring sharpness",
+        (progress, token) => new BlurDetector().AnalyseAsync(ImageFiles, progress, token),
+        report =>
+        {
+            _blur = report;
+            RefreshList();
+            statusLabel.Text = DescribeBlur(report);
+        });
+
+    private Task<bool> FindScreenshotsAsync(string prefix = "") => RunAnalysisAsync(
+        prefix + "Finding screenshots",
+        (progress, token) => new ScreenshotDetector().AnalyseAsync(ImageFiles, progress, token),
+        report =>
+        {
+            _screenshots = report;
+            RefreshList();
+            statusLabel.Text = DescribeScreenshots(report);
+        });
+
+    private Task<bool> FindUnreadableAsync(string prefix = "") => RunAnalysisAsync(
+        prefix + "Checking readability",
+        (progress, token) => new ReadabilityChecker().AnalyseAsync(_files.ToArray(), progress, token),
+        report =>
+        {
+            _readability = report;
+            RefreshList();
+            statusLabel.Text = report.Problems.Count == 0
+                ? $"All {report.FilesAnalysed:N0} file(s) can be decoded."
+                : $"{report.Problems.Count:N0} of {report.FilesAnalysed:N0} file(s) cannot be shown. See the Issue column for the reason.";
+        },
+        imagesOnly: false);
+
+    private Task<bool> FindLivePhotosAsync(string prefix = "") => RunAnalysisAsync(
+        prefix + "Finding Live Photo clips",
+        (progress, token) => new LivePhotoDetector().AnalyseAsync(_files.ToArray(), progress, token),
+        report =>
+        {
+            _livePhotos = report;
+            RefreshList();
+            statusLabel.Text = DescribeLivePhotos(report);
+        },
+        imagesOnly: false);
 
     private static string DescribeLivePhotos(LivePhotoReport report)
     {
@@ -277,7 +356,7 @@ public partial class MainForm : Form
 
     private async void DeleteLivePhotoClipsMenuItem_Click(object? sender, EventArgs e)
     {
-        if (IsBusy || _livePhotos is null)
+        if (IsBusy || _runningAll || _livePhotos is null)
         {
             return;
         }
@@ -401,17 +480,24 @@ public partial class MainForm : Form
         return videos == 0 ? "" : $" {videos:N0} video(s) were not analysed.";
     }
 
-    /// <summary>Runs one cancellable analysis over the scanned files with a determinate progress bar.</summary>
-    private async Task RunAnalysisAsync<TReport>(
+    /// <summary>
+    /// Runs one cancellable analysis over the scanned files with a determinate progress bar.
+    /// Returns false only when the user cancelled it; a failure or nothing-to-do returns true.
+    /// </summary>
+    private async Task<bool> RunAnalysisAsync<TReport>(
         string verb,
         Func<IProgress<AnalysisProgress>, CancellationToken, Task<TReport>> run,
         Action<TReport> apply,
         bool imagesOnly = true)
     {
-        if (IsBusy || (imagesOnly && ImageFiles.Length == 0))
+        if (IsBusy)
         {
-            statusLabel.Text = _files.Count > 0 && !IsBusy ? "No images to analyse; use Find Live Photo Clips for videos." : statusLabel.Text;
-            return;
+            return true;
+        }
+        if (imagesOnly && ImageFiles.Length == 0)
+        {
+            statusLabel.Text = "No images to analyse.";
+            return true;
         }
 
         var cts = new CancellationTokenSource();
@@ -442,6 +528,7 @@ public partial class MainForm : Form
             {
                 statusLabel.Text += VideosSkippedNote();
             }
+            return true;
         }
         catch (OperationCanceledException)
         {
@@ -449,10 +536,12 @@ public partial class MainForm : Form
             {
                 statusLabel.Text = $"{verb} cancelled.";
             }
+            return false;
         }
         catch (Exception ex)
         {
             statusLabel.Text = $"{verb} failed: {ex.Message}";
+            return true;
         }
         finally
         {
@@ -694,16 +783,18 @@ public partial class MainForm : Form
 
     private void UpdateCommandState()
     {
-        bool canAnalyse = !IsBusy && _files.Count > 0;
-        browseButton.Enabled = !IsBusy;
-        openFolderMenuItem.Enabled = !IsBusy;
+        bool busy = IsBusy || _runningAll;
+        bool canAnalyse = !busy && _files.Count > 0;
+        browseButton.Enabled = !busy;
+        openFolderMenuItem.Enabled = !busy;
+        runAllMenuItem.Enabled = canAnalyse;
         findDuplicatesMenuItem.Enabled = canAnalyse;
         findBlurryMenuItem.Enabled = canAnalyse;
         findScreenshotsMenuItem.Enabled = canAnalyse;
         findUnreadableMenuItem.Enabled = canAnalyse;
-        findLivePhotosMenuItem.Enabled = !IsBusy && _files.Any(f => f.IsVideo);
-        deleteLivePhotoClipsMenuItem.Enabled = !IsBusy && _livePhotos?.ClipsWithPhoto.Any() == true;
-        deleteMenuItem.Enabled = !IsBusy && imageListView.SelectedItems.Count > 0;
+        findLivePhotosMenuItem.Enabled = !busy && _files.Any(f => f.IsVideo);
+        deleteLivePhotoClipsMenuItem.Enabled = !busy && _livePhotos?.ClipsWithPhoto.Any() == true;
+        deleteMenuItem.Enabled = !busy && imageListView.SelectedItems.Count > 0;
     }
 
     private async void ImageListView_SelectedIndexChanged(object? sender, EventArgs e)

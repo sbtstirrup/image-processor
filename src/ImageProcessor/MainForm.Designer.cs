@@ -25,6 +25,8 @@ partial class MainForm
         fileSeparator = new ToolStripSeparator();
         exitMenuItem = new ToolStripMenuItem();
         analyseMenuItem = new ToolStripMenuItem();
+        runAllMenuItem = new ToolStripMenuItem();
+        runAllSeparator = new ToolStripSeparator();
         findDuplicatesMenuItem = new ToolStripMenuItem();
         findBlurryMenuItem = new ToolStripMenuItem();
         findScreenshotsMenuItem = new ToolStripMenuItem();
@@ -102,9 +104,20 @@ partial class MainForm
         //
         // analyseMenuItem
         //
-        analyseMenuItem.DropDownItems.AddRange(new ToolStripItem[] { findDuplicatesMenuItem, findBlurryMenuItem, findScreenshotsMenuItem, findUnreadableMenuItem, findLivePhotosMenuItem, analyseSeparator, blurThresholdMenuItem });
+        analyseMenuItem.DropDownItems.AddRange(new ToolStripItem[] { runAllMenuItem, runAllSeparator, findDuplicatesMenuItem, findBlurryMenuItem, findScreenshotsMenuItem, findUnreadableMenuItem, findLivePhotosMenuItem, analyseSeparator, blurThresholdMenuItem });
         analyseMenuItem.Name = "analyseMenuItem";
         analyseMenuItem.Text = "&Analyse";
+        //
+        // runAllMenuItem
+        //
+        runAllMenuItem.Name = "runAllMenuItem";
+        runAllMenuItem.ShortcutKeys = Keys.F5;
+        runAllMenuItem.Text = "&Run All Analyses";
+        runAllMenuItem.Click += RunAllMenuItem_Click;
+        //
+        // runAllSeparator
+        //
+        runAllSeparator.Name = "runAllSeparator";
         //
         // findDuplicatesMenuItem
         //
@@ -312,6 +325,8 @@ partial class MainForm
     private ToolStripSeparator fileSeparator;
     private ToolStripMenuItem exitMenuItem;
     private ToolStripMenuItem analyseMenuItem;
+    private ToolStripMenuItem runAllMenuItem;
+    private ToolStripSeparator runAllSeparator;
     private ToolStripMenuItem findDuplicatesMenuItem;
     private ToolStripMenuItem findBlurryMenuItem;
     private ToolStripMenuItem findScreenshotsMenuItem;
