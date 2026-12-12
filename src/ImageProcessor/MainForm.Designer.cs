@@ -27,6 +27,7 @@ partial class MainForm
         findDuplicatesMenuItem = new ToolStripMenuItem();
         findBlurryMenuItem = new ToolStripMenuItem();
         findScreenshotsMenuItem = new ToolStripMenuItem();
+        findUnreadableMenuItem = new ToolStripMenuItem();
         analyseSeparator = new ToolStripSeparator();
         blurThresholdMenuItem = new ToolStripMenuItem();
         topPanel = new TableLayoutPanel();
@@ -93,7 +94,7 @@ partial class MainForm
         //
         // analyseMenuItem
         //
-        analyseMenuItem.DropDownItems.AddRange(new ToolStripItem[] { findDuplicatesMenuItem, findBlurryMenuItem, findScreenshotsMenuItem, analyseSeparator, blurThresholdMenuItem });
+        analyseMenuItem.DropDownItems.AddRange(new ToolStripItem[] { findDuplicatesMenuItem, findBlurryMenuItem, findScreenshotsMenuItem, findUnreadableMenuItem, analyseSeparator, blurThresholdMenuItem });
         analyseMenuItem.Name = "analyseMenuItem";
         analyseMenuItem.Text = "&Analyse";
         //
@@ -117,6 +118,13 @@ partial class MainForm
         findScreenshotsMenuItem.ShortcutKeys = Keys.Control | Keys.Shift | Keys.S;
         findScreenshotsMenuItem.Text = "Find &Screenshots";
         findScreenshotsMenuItem.Click += FindScreenshotsMenuItem_Click;
+        //
+        // findUnreadableMenuItem
+        //
+        findUnreadableMenuItem.Name = "findUnreadableMenuItem";
+        findUnreadableMenuItem.ShortcutKeys = Keys.Control | Keys.U;
+        findUnreadableMenuItem.Text = "Find &Unreadable Images";
+        findUnreadableMenuItem.Click += FindUnreadableMenuItem_Click;
         //
         // analyseSeparator
         //
@@ -218,7 +226,7 @@ partial class MainForm
         modifiedColumn.Text = "Modified";
         modifiedColumn.Width = 120;
         issueColumn.Text = "Issue";
-        issueColumn.Width = 130;
+        issueColumn.Width = 260;
         qualityColumn.Text = "Quality";
         qualityColumn.Width = 320;
         //
@@ -291,6 +299,7 @@ partial class MainForm
     private ToolStripMenuItem findDuplicatesMenuItem;
     private ToolStripMenuItem findBlurryMenuItem;
     private ToolStripMenuItem findScreenshotsMenuItem;
+    private ToolStripMenuItem findUnreadableMenuItem;
     private ToolStripSeparator analyseSeparator;
     private ToolStripMenuItem blurThresholdMenuItem;
     private TableLayoutPanel topPanel;

@@ -1,0 +1,167 @@
+using ImageProcessor.Scanning;
+using SkiaSharp;
+
+namespace ImageProcessor.Analysis;
+
+/// <summary>Files the app cannot decode, with a reason for each.</summary>
+public sealed record ReadabilityReport(IReadOnlyDictionary<ImageFile, string> Problems, int FilesAnalysed)
+{
+    public bool IsUnreadable(ImageFile file) => Problems.ContainsKey(file);
+
+    /// <summary>Returns the report with <paramref name="file"/> removed (e.g. after deletion).</summary>
+    public ReadabilityReport Without(ImageFile file)
+    {
+        if (!Problems.ContainsKey(file))
+        {
+            return this with { FilesAnalysed = Math.Max(0, FilesAnalysed - 1) };
+        }
+
+        var problems = new Dictionary<ImageFile, string>(Problems);
+        problems.Remove(file);
+        return new ReadabilityReport(problems, Math.Max(0, FilesAnalysed - 1));
+    }
+}
+
+/// <summary>
+/// Tries to decode every file the way the viewer does and records why any fail:
+/// unsupported container (HEIC, TIFF), empty or corrupt data, or truncation.
+/// </summary>
+public sealed class ReadabilityChecker
+{
+    /// <summary>Decode at a small size; this is a can-it-decode check, not a quality one.</summary>
+    private const int ProbeSize = 64;
+
+    public int MaxDegreeOfParallelism { get; init; } = Environment.ProcessorCount;
+
+    /// <summary>Returns null when the file decodes, otherwise a short reason.</summary>
+    public static string? Probe(string path, CancellationToken cancellationToken = default)
+    {
+        byte[] head;
+        long length;
+        try
+        {
+            using var stream = File.OpenRead(path);
+            length = stream.Length;
+            head = new byte[16];
+            int read = stream.Read(head, 0, head.Length);
+            Array.Resize(ref head, read);
+        }
+        catch (Exception ex)
+        {
+            return $"Cannot open: {ex.Message}";
+        }
+
+        if (length == 0)
+        {
+            return "Empty file";
+        }
+
+        cancellationToken.ThrowIfCancellationRequested();
+
+        using (var stream = File.OpenRead(path))
+        using (var codec = SKCodec.Create(stream))
+        {
+            if (codec is null)
+            {
+                return IdentifyContainer(head) is { } container
+                    ? $"{container} is not supported"
+                    : "Not a recognised image format";
+            }
+
+            var info = codec.Info;
+            if (info.Width <= 0 || info.Height <= 0)
+            {
+                return "Invalid dimensions";
+            }
+
+            cancellationToken.ThrowIfCancellationRequested();
+
+            var scaled = codec.GetScaledDimensions((float)ProbeSize / Math.Max(info.Width, info.Height));
+            var target = new SKImageInfo(scaled.Width, scaled.Height, SKColorType.Bgra8888, SKAlphaType.Premul);
+            using var bitmap = new SKBitmap(target);
+            var result = codec.GetPixels(target, bitmap.GetPixels());
+            return result switch
+            {
+                SKCodecResult.Success => null,
+                SKCodecResult.IncompleteInput => "Truncated: only part of the image can be shown",
+                SKCodecResult.ErrorInInput => "Corrupt image data",
+                _ => $"Decode failed ({result})",
+            };
+        }
+    }
+
+    /// <summary>Names containers Skia does not decode, from the file signature.</summary>
+    private static string? IdentifyContainer(byte[] head)
+    {
+        if (head.Length >= 12 && head[4] == (byte)'f' && head[5] == (byte)'t' && head[6] == (byte)'y' && head[7] == (byte)'p')
+        {
+            var brand = System.Text.Encoding.ASCII.GetString(head, 8, 4);
+            return brand switch
+            {
+                "heic" or "heix" or "hevc" or "hevx" or "mif1" or "msf1" => "HEIC",
+                "avif" or "avis" => "AVIF",
+                _ => $"ISO media ({brand.Trim()})",
+            };
+        }
+
+        if (head.Length >= 4 && ((head[0] == (byte)'I' && head[1] == (byte)'I' && head[2] == 42 && head[3] == 0)
+                               || (head[0] == (byte)'M' && head[1] == (byte)'M' && head[2] == 0 && head[3] == 42)))
+        {
+            return "TIFF";
+        }
+
+        if (head.Length >= 4 && head[0] == (byte)'R' && head[1] == (byte)'I' && head[2] == (byte)'F' && head[3] == (byte)'F')
+        {
+            return "RIFF container";
+        }
+
+        if (head.Length >= 2 && head[0] == (byte)'B' && head[1] == (byte)'M')
+        {
+            return "BMP variant";
+        }
+
+        return null;
+    }
+
+    public Task<ReadabilityReport> AnalyseAsync(IReadOnlyList<ImageFile> files, IProgress<AnalysisProgress>? progress, CancellationToken cancellationToken)
+    {
+        return Task.Run(() => Analyse(files, progress, cancellationToken), cancellationToken);
+    }
+
+    private ReadabilityReport Analyse(IReadOnlyList<ImageFile> files, IProgress<AnalysisProgress>? progress, CancellationToken cancellationToken)
+    {
+        int n = files.Count;
+        var reasons = new string?[n];
+        int completed = 0;
+
+        Parallel.For(0, n, new ParallelOptions { MaxDegreeOfParallelism = MaxDegreeOfParallelism, CancellationToken = cancellationToken }, i =>
+        {
+            try
+            {
+                reasons[i] = Probe(files[i].Path, cancellationToken);
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                reasons[i] = $"Decode failed: {ex.Message}";
+            }
+            progress?.Report(new AnalysisProgress(Interlocked.Increment(ref completed), n));
+        });
+
+        cancellationToken.ThrowIfCancellationRequested();
+
+        var problems = new Dictionary<ImageFile, string>();
+        for (int i = 0; i < n; i++)
+        {
+            if (reasons[i] is { } reason)
+            {
+                problems[files[i]] = reason;
+            }
+        }
+
+        return new ReadabilityReport(problems, n);
+    }
+}

@@ -19,6 +19,10 @@ A Windows Forms (.NET 10) desktop app for tidying up a photo library.
   text and UI chrome), the absence of camera EXIF, and common screen dimensions. Flagged files are
   tinted blue. Filtered app selfies (e.g. Snapchat saves) are not flagged; photos with blown-out
   flat backgrounds are excluded by the hard-edge requirement.
+- Find unreadable images (Analyse > Find Unreadable Images, Ctrl+U): tries to decode every file
+  the way the preview does and flags the ones that fail, with a reason (HEIC or TIFF not supported,
+  empty, truncated, corrupt, not an image). Flagged rows are greyed. Selecting an unreadable file
+  also shows the reason in the status bar.
 - "Show only flagged" hides files with no issue once an analysis has run.
 - Delete key (or File > Move to Recycle Bin) sends the selected image to the Recycle Bin, updates
   any duplicate/blur results (a group left with one member is dissolved, the best copy is re-picked)
@@ -54,6 +58,7 @@ dotnet run --project src/ImageProcessor -- "C:\Photos"
 - `src/ImageProcessor/Analysis/DuplicateFinder.cs` - parallel hashing, union-find grouping, quality ranking, `DuplicateReport` model
 - `src/ImageProcessor/Analysis/BlurDetector.cs` - per-file sharpness scores, `BlurReport` model
 - `src/ImageProcessor/Analysis/ScreenshotDetector.cs` - flatness/hard-edge/EXIF/dimension features and the screenshot rule
+- `src/ImageProcessor/Analysis/ReadabilityChecker.cs` - decode probe with failure reasons, `ReadabilityReport` model
 - `src/ImageProcessor/Imaging/ExifReader.cs` - minimal JPEG EXIF reader (make, model, software, exposure, date)
 - `src/ImageProcessor/AppSettings.cs` - persisted settings (blur threshold)
 - `src/ImageProcessor/BlurThresholdDialog.cs` - dialog for adjusting the blur threshold

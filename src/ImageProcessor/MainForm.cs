@@ -15,6 +15,8 @@ public partial class MainForm : Form
     private static readonly Color BlurryForeColor = Color.FromArgb(140, 40, 0);
     private static readonly Color ScreenshotBackColor = Color.FromArgb(226, 232, 255);
     private static readonly Color ScreenshotForeColor = Color.FromArgb(30, 50, 140);
+    private static readonly Color UnreadableBackColor = Color.FromArgb(232, 232, 232);
+    private static readonly Color UnreadableForeColor = Color.FromArgb(90, 90, 90);
 
     private readonly AppSettings _settings = AppSettings.Load();
     private readonly List<ImageFile> _files = [];
@@ -23,6 +25,7 @@ public partial class MainForm : Form
     private DuplicateReport? _duplicates;
     private BlurReport? _blur;
     private ScreenshotReport? _screenshots;
+    private ReadabilityReport? _readability;
     private Font? _bestFont;
 
     private string? _currentFolder;
@@ -107,6 +110,7 @@ public partial class MainForm : Form
         _duplicates = _duplicates?.Without(file);
         _blur = _blur?.Without(file);
         _screenshots = _screenshots?.Without(file);
+        _readability = _readability?.Without(file);
         RefreshList();
 
         if (imageListView.Items.Count > 0)
@@ -136,6 +140,7 @@ public partial class MainForm : Form
         _duplicates = null;
         _blur = null;
         _screenshots = null;
+        _readability = null;
         onlyFlaggedCheckBox.Checked = false;
         RefreshList();
         ClearPreview();
@@ -212,6 +217,21 @@ public partial class MainForm : Form
                 _screenshots = report;
                 RefreshList();
                 statusLabel.Text = DescribeScreenshots(report);
+            });
+    }
+
+    private async void FindUnreadableMenuItem_Click(object? sender, EventArgs e)
+    {
+        await RunAnalysisAsync(
+            "Checking readability",
+            (progress, token) => new ReadabilityChecker().AnalyseAsync(_files.ToArray(), progress, token),
+            report =>
+            {
+                _readability = report;
+                RefreshList();
+                statusLabel.Text = report.Problems.Count == 0
+                    ? $"All {report.FilesAnalysed:N0} image(s) can be decoded."
+                    : $"{report.Problems.Count:N0} of {report.FilesAnalysed:N0} image(s) cannot be shown. See the Issue column for the reason.";
             });
     }
 
@@ -354,8 +374,9 @@ public partial class MainForm : Form
         var duplicates = _duplicates;
         var blur = _blur;
         var screenshots = _screenshots;
+        var readability = _readability;
         double threshold = _settings.BlurThreshold;
-        bool hasResults = duplicates is not null || blur is not null || screenshots is not null;
+        bool hasResults = duplicates is not null || blur is not null || screenshots is not null || readability is not null;
         bool onlyFlagged = onlyFlaggedCheckBox.Checked && hasResults;
 
         imageListView.BeginUpdate();
@@ -392,15 +413,21 @@ public partial class MainForm : Form
                     {
                         issues.Add("Screenshot");
                     }
+                    string? reason = null;
+                    bool unreadable = readability?.Problems.TryGetValue(file, out reason) == true;
+                    if (unreadable)
+                    {
+                        issues.Add($"Unreadable: {reason}");
+                    }
 
                     var item = CreateItem(file, issues, match.Quality?.Sharpness ?? SharpnessOf(blur, file));
                     item.Group = listGroup;
-                    Style(item, best: match.IsBest, blurry, screenshot);
+                    Style(item, best: match.IsBest, blurry, screenshot, unreadable);
                     items.Add(item);
                 }
             }
 
-            if (!onlyFlagged || blur is not null || screenshots is not null)
+            if (!onlyFlagged || blur is not null || screenshots is not null || readability is not null)
             {
                 restGroup = new ListViewGroup("Not duplicated");
                 imageListView.Groups.Add(restGroup);
@@ -416,18 +443,21 @@ public partial class MainForm : Form
 
             bool blurry = blur?.IsBlurry(file, threshold) == true;
             bool screenshot = screenshots?.IsScreenshot(file) == true;
-            if (onlyFlagged && !blurry && !screenshot)
+            string? reason = null;
+            bool unreadable = readability?.Problems.TryGetValue(file, out reason) == true;
+            if (onlyFlagged && !blurry && !screenshot && !unreadable)
             {
                 continue;
             }
 
-            var issues = new List<string>(2);
+            var issues = new List<string>(3);
             if (blurry) issues.Add("Blurry");
             if (screenshot) issues.Add("Screenshot");
+            if (unreadable) issues.Add($"Unreadable: {reason}");
 
             var item = CreateItem(file, issues, SharpnessOf(blur, file));
             item.Group = restGroup;
-            Style(item, best: false, blurry, screenshot);
+            Style(item, best: false, blurry, screenshot, unreadable);
             items.Add(item);
         }
 
@@ -441,9 +471,14 @@ public partial class MainForm : Form
     private static double? SharpnessOf(BlurReport? blur, ImageFile file) =>
         blur is not null && blur.Sharpness.TryGetValue(file, out var s) ? s : null;
 
-    private void Style(ListViewItem item, bool best, bool blurry, bool screenshot)
+    private void Style(ListViewItem item, bool best, bool blurry, bool screenshot, bool unreadable)
     {
-        if (best)
+        if (unreadable)
+        {
+            item.BackColor = UnreadableBackColor;
+            item.ForeColor = UnreadableForeColor;
+        }
+        else if (best)
         {
             item.Font = _bestFont ??= new Font(imageListView.Font, FontStyle.Bold);
             item.BackColor = BestBackColor;
@@ -517,6 +552,7 @@ public partial class MainForm : Form
         findDuplicatesMenuItem.Enabled = canAnalyse;
         findBlurryMenuItem.Enabled = canAnalyse;
         findScreenshotsMenuItem.Enabled = canAnalyse;
+        findUnreadableMenuItem.Enabled = canAnalyse;
         deleteMenuItem.Enabled = !IsBusy && imageListView.SelectedItems.Count > 0;
     }
 
@@ -548,7 +584,10 @@ public partial class MainForm : Form
 
             if (bitmap is null)
             {
-                statusLabel.Text = $"Could not decode {file.RelativePath}";
+                string reason = _readability?.Problems.GetValueOrDefault(file)
+                    ?? await Task.Run(() => ReadabilityChecker.Probe(file.Path, token), token)
+                    ?? "unknown error";
+                statusLabel.Text = $"Cannot show {file.RelativePath}: {reason}";
                 return;
             }
 
