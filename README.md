@@ -6,7 +6,7 @@ A Windows Forms (.NET 10, Windows 10 SDK 19041 or later) desktop app for tidying
 
 - Scan a folder (recursively) for images and videos on a background thread, with progress and cancel
 - Every analysis below runs automatically once the scan finishes, cheapest first (Live Photo clips,
-  duplicates, blur, screenshots, readability), with a "Step n of 5" progress line and a one-line
+  duplicates, similar shots, blur, screenshots, readability), with a "Step n of 6" progress line and a one-line
   summary at the end. Cancel stops the sequence. Analyse > Run All Analyses (F5) repeats it; the
   individual menu items still re-run one analysis on its own.
 - Preview the selected image, decoded via SkiaSharp with EXIF orientation applied
@@ -15,10 +15,21 @@ A Windows Forms (.NET 10, Windows 10 SDK 19041 or later) desktop app for tidying
   codecs installed on the machine are used (H.264 built in, HEVC via the Windows extension) and
   nothing extra is bundled. Videos take part in the duplicate check (exact copies only), the
   unreadable check and Live Photo detection; blur and screenshot detection are image-only.
-- Find duplicates (Analyse > Find Duplicates, Ctrl+D): exact copies by SHA-256, near-duplicates by
-  perceptual hash (dHash, distance <= 8). Results are shown as groups in the list, with a
-  "Show only duplicates" filter. The best copy in each group is highlighted and listed first,
-  ranked by pixel count, then sharpness (variance of Laplacian), then file size.
+- Find duplicates (Analyse > Find Duplicates, Ctrl+D): exact copies by SHA-256; near-duplicates
+  by two independent perceptual hashes that must both agree (dHash within 8 bits and a DCT pHash
+  within 10), computed for every rotation and mirror image so a flipped selfie or a copy saved
+  rotated still matches and is labelled as such ("Similar (mirrored)"). Two files that both carry
+  a capture time are never paired when those times differ, down to the sub-second where the
+  camera records it: burst shots of a still scene hash alike but are not copies. Results are
+  shown as groups in the list. The best copy in each group is highlighted and listed first,
+  ranked by camera metadata intact, then pixel count, then an original-looking name (IMG_1234
+  beats "IMG_1234 (1)", "Copy of" and "-edited"), then sharpness, then file size. The Quality
+  column says why a copy lost and how far it differs from the best.
+- Find similar shots (Analyse > Find Similar Shots, Ctrl+Shift+D): photos taken within 30 s of
+  each other whose hashes are within 20 bits, i.e. bursts and retakes of the same scene. The
+  sharpest of each group is highlighted; the rest are tinted purple and left for you to judge,
+  so no bulk action removes them. Right-click "Keep this" works on these groups too. Duplicate
+  copies are left out so a group never repeats what the duplicate check found.
 - Find blurry images (Analyse > Find Blurry Images, Ctrl+B): variance of the Laplacian on a 512 px
   grayscale decode. Images below the threshold (default 100, adjustable via Analyse > Blur Threshold,
   saved to `%LocalAppData%\ImageProcessor\settings.json`) are flagged and tinted red. The score is
@@ -41,8 +52,8 @@ A Windows Forms (.NET 10, Windows 10 SDK 19041 or later) desktop app for tidying
 - "Show only flagged" hides files with no issue once an analysis has run.
 - Bulk removal from the File menu, each after a confirmation showing count and size: Move Duplicate
   Copies (every non-best member of every group), Move Live Photo Clips (clips whose photo is still
-  present), Move Orphaned Live Photo Clips. Right-click a file in a duplicate group for "Keep this,
-  move other copies", which overrides the automatic choice of best copy.
+  present), Move Orphaned Live Photo Clips. Right-click a file in a duplicate or similar-shot
+  group for "Keep this, move the others", which overrides the automatic choice.
 - The summary after the automatic run states the potential savings: the total size of everything
   flagged, broken down by category, each file counted once. After a bulk removal the remaining
   potential savings are shown.
@@ -87,13 +98,15 @@ dotnet run --project src/ImageProcessor -- "C:\Photos"
 - `src/ImageProcessor/Scanning/FolderScanner.cs` - background recursive file enumeration, reported in batches
 - `src/ImageProcessor/Imaging/ImageDecoder.cs` - SkiaSharp decoding (downscaled, orientation-corrected) and GDI+ conversion
 - `src/ImageProcessor/Analysis/PerceptualHash.cs` - 64-bit dHash and Hamming distance
-- `src/ImageProcessor/Analysis/ImageQuality.cs` - resolution + sharpness + size ranking used to pick the best copy
-- `src/ImageProcessor/Analysis/DuplicateFinder.cs` - parallel hashing, union-find grouping, quality ranking, `DuplicateReport` model
+- `src/ImageProcessor/Analysis/ImageSignature.cs` - dHash + DCT pHash under all eight rotations/mirrors, and their comparison
+- `src/ImageProcessor/Analysis/ImageQuality.cs` - EXIF, resolution, name, sharpness and size ranking used to pick the best copy
+- `src/ImageProcessor/Analysis/DuplicateFinder.cs` - parallel hashing, capture-time veto, union-find grouping, quality ranking, `DuplicateReport` model
+- `src/ImageProcessor/Analysis/SimilarShotFinder.cs` - burst/retake grouping by capture time and hash distance, `SimilarShotReport` model
 - `src/ImageProcessor/Analysis/BlurDetector.cs` - per-file sharpness scores, `BlurReport` model
 - `src/ImageProcessor/Analysis/ScreenshotDetector.cs` - flatness/hard-edge/EXIF/dimension features and the screenshot rule
 - `src/ImageProcessor/Analysis/ReadabilityChecker.cs` - decode probe with failure reasons, `ReadabilityReport` model
 - `src/ImageProcessor/Analysis/LivePhotoDetector.cs` - Live Photo companion clip matching by name, duration and Takeout sidecars
-- `src/ImageProcessor/Imaging/ExifReader.cs` - minimal JPEG EXIF reader (make, model, software, exposure, date)
+- `src/ImageProcessor/Imaging/ExifReader.cs` - minimal JPEG EXIF reader (make, model, software, exposure, date, sub-second)
 - `src/ImageProcessor/Imaging/VideoDecoder.cs` - video metadata and single-frame extraction via Windows Media Foundation
 - `src/ImageProcessor/Organising/CaptureDate.cs` - capture date from EXIF, Takeout sidecar or Windows properties
 - `src/ImageProcessor/Organising/PhotoOrganiser.cs` - plans and executes the Year\Month move

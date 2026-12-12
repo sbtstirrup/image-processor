@@ -1,4 +1,5 @@
 using System.Security.Cryptography;
+using ImageProcessor.Organising;
 using ImageProcessor.Scanning;
 
 namespace ImageProcessor.Analysis;
@@ -7,7 +8,7 @@ public enum DuplicateKind
 {
     /// <summary>Every file in the group is byte-for-byte identical.</summary>
     Exact,
-    /// <summary>Files look the same but differ in bytes (re-saved, resized, recompressed).</summary>
+    /// <summary>Files look the same but differ in bytes (re-saved, resized, recompressed, rotated, mirrored).</summary>
     Similar,
 }
 
@@ -23,13 +24,26 @@ public sealed record DuplicateGroup(int Id, DuplicateKind Kind, IReadOnlyList<Im
 /// <summary>
 /// How one file relates to its group. <see cref="IsExact"/> is true when at least
 /// one other member is byte-identical to it. <see cref="Quality"/> is null when
-/// the file could not be decoded.
+/// the file could not be decoded. <see cref="Match"/> is how this file compares
+/// with the group's best copy (null for the best copy itself and for videos).
 /// </summary>
-public sealed record DuplicateMatch(DuplicateGroup Group, bool IsExact, bool IsBest, ImageQuality? Quality, string? ContentHash);
+public sealed record DuplicateMatch(DuplicateGroup Group, bool IsExact, bool IsBest, ImageQuality? Quality, string? ContentHash, SignatureMatch? Match)
+{
+    /// <summary>Issue text for the list: "Exact duplicate", "Similar (mirrored)" and so on.</summary>
+    public string Describe()
+    {
+        if (IsBest) return "Best quality - keep";
+        if (IsExact) return "Exact duplicate";
+        var transform = Match?.DescribeTransform();
+        return string.IsNullOrEmpty(transform) ? "Similar" : $"Similar ({transform})";
+    }
+}
 
 public sealed record DuplicateReport(
     IReadOnlyList<DuplicateGroup> Groups,
     IReadOnlyDictionary<ImageFile, DuplicateMatch> Matches,
+    IReadOnlyDictionary<ImageFile, ImageSignature> Signatures,
+    IReadOnlyDictionary<ImageFile, DateTime> CaptureTimes,
     int FilesAnalysed,
     int FilesUndecodable)
 {
@@ -39,9 +53,14 @@ public sealed record DuplicateReport(
     /// </summary>
     public DuplicateReport Without(ImageFile file)
     {
+        var signatures = new Dictionary<ImageFile, ImageSignature>(Signatures);
+        signatures.Remove(file);
+        var captureTimes = new Dictionary<ImageFile, DateTime>(CaptureTimes);
+        captureTimes.Remove(file);
+
         if (!Matches.TryGetValue(file, out var removed))
         {
-            return this with { FilesAnalysed = Math.Max(0, FilesAnalysed - 1) };
+            return this with { Signatures = signatures, CaptureTimes = captureTimes, FilesAnalysed = Math.Max(0, FilesAnalysed - 1) };
         }
 
         var groups = new List<DuplicateGroup>(Groups.Count);
@@ -68,16 +87,19 @@ public sealed record DuplicateReport(
             var newGroup = new DuplicateGroup(group.Id, allExact ? DuplicateKind.Exact : DuplicateKind.Similar, remaining);
             groups.Add(newGroup);
 
+            var best = remaining[0];
+            Signatures.TryGetValue(best, out var bestSignature);
             for (int i = 0; i < remaining.Count; i++)
             {
                 var f = remaining[i];
                 string? hash = matches[f].ContentHash;
                 bool hasTwin = hash is not null && remaining.Any(o => o != f && matches[o].ContentHash == hash);
-                matches[f] = matches[f] with { Group = newGroup, IsExact = hasTwin, IsBest = i == 0 };
+                SignatureMatch? match = i > 0 && bestSignature is not null && Signatures.TryGetValue(f, out var s) ? bestSignature.CompareTo(s) : null;
+                matches[f] = matches[f] with { Group = newGroup, IsExact = hasTwin, IsBest = i == 0, Match = match };
             }
         }
 
-        return new DuplicateReport(groups, matches, Math.Max(0, FilesAnalysed - 1), FilesUndecodable);
+        return new DuplicateReport(groups, matches, signatures, captureTimes, Math.Max(0, FilesAnalysed - 1), FilesUndecodable);
     }
 }
 
@@ -86,13 +108,23 @@ public readonly record struct AnalysisProgress(int Completed, int Total);
 /// <summary>
 /// Finds duplicate files. Exact duplicates (images and videos) are detected by
 /// SHA-256 of the file contents, only computed for files that share a length with
-/// another file. Near-duplicate images are detected by perceptual hash distance.
-/// Each group is then ranked by <see cref="ImageQuality"/> to pick the best copy.
+/// another file. Near-duplicate images are detected by perceptual hash: both the
+/// dHash and pHash in an <see cref="ImageSignature"/> must agree, under any rotation
+/// or mirroring, and the two files must not carry different capture times (two shots
+/// of a still scene taken seconds apart hash alike but are not copies). Each group is then ranked by <see cref="ImageQuality"/> to pick the best copy.
 /// </summary>
 public sealed class DuplicateFinder
 {
     /// <summary>Maximum dHash bit distance for two images to count as similar.</summary>
     public int SimilarityThreshold { get; init; } = 8;
+
+    /// <summary>Maximum pHash bit distance; a pair must be within both thresholds.</summary>
+    public int FrequencyThreshold { get; init; } = DefaultFrequencyThreshold;
+
+    public const int DefaultFrequencyThreshold = 10;
+
+    /// <summary>Whether rotated and mirrored copies are matched as well as upright ones.</summary>
+    public bool MatchTransformed { get; init; } = true;
 
     public int MaxDegreeOfParallelism { get; init; } = Environment.ProcessorCount;
 
@@ -122,13 +154,15 @@ public sealed class DuplicateFinder
         int completed = 0;
         void Step() => progress?.Report(new AnalysisProgress(Interlocked.Increment(ref completed), total));
 
-        // Phase 1: perceptual hash for every image. Videos take part in the exact-match phase only.
-        var perceptual = new ulong?[n];
+        // Phase 1: perceptual signature and capture time for every image. Videos take part in the exact-match phase only.
+        var signatures = new ImageSignature?[n];
+        var taken = new DateTime?[n];
         Parallel.For(0, n, options, i =>
         {
             try
             {
-                perceptual[i] = files[i].IsVideo ? null : PerceptualHash.Compute(files[i].Path, cancellationToken);
+                signatures[i] = files[i].IsVideo ? null : ImageSignature.Compute(files[i].Path, cancellationToken);
+                taken[i] = files[i].IsVideo ? null : CaptureDate.GetFromMetadata(files[i]);
             }
             catch (OperationCanceledException)
             {
@@ -136,7 +170,7 @@ public sealed class DuplicateFinder
             }
             catch (Exception)
             {
-                perceptual[i] = null;
+                signatures[i] = null;
             }
             Step();
         });
@@ -174,11 +208,11 @@ public sealed class DuplicateFinder
 
         for (int i = 0; i < n; i++)
         {
-            if (perceptual[i] is not { } hi) continue;
+            if (signatures[i] is not { } si) continue;
             if ((i & 1023) == 0) cancellationToken.ThrowIfCancellationRequested();
             for (int j = i + 1; j < n; j++)
             {
-                if (perceptual[j] is { } hj && PerceptualHash.Distance(hi, hj) <= SimilarityThreshold)
+                if (signatures[j] is { } sj && SameMoment(taken[i], taken[j]) && IsSimilar(si, sj))
                 {
                     Union(parent, i, j);
                 }
@@ -239,15 +273,45 @@ public sealed class DuplicateFinder
             var group = new DuplicateGroup(id, allExact ? DuplicateKind.Exact : DuplicateKind.Similar, m.Select(i => files[i]).ToList());
             groups.Add(group);
 
+            var bestSignature = signatures[m[0]];
             foreach (int i in m)
             {
                 bool hasTwin = content[i] is not null && m.Any(j => j != i && content[j] == content[i]);
-                matches[files[i]] = new DuplicateMatch(group, hasTwin, IsBest: i == m[0], quality[i], content[i]);
+                SignatureMatch? match = i != m[0] && bestSignature is not null && signatures[i] is { } s ? Compare(bestSignature, s) : null;
+                matches[files[i]] = new DuplicateMatch(group, hasTwin, IsBest: i == m[0], quality[i], content[i], match);
             }
         }
 
-        int undecodable = Enumerable.Range(0, n).Count(i => !files[i].IsVideo && perceptual[i] is null);
-        return new DuplicateReport(groups, matches, n, undecodable);
+        var signatureMap = new Dictionary<ImageFile, ImageSignature>();
+        var timeMap = new Dictionary<ImageFile, DateTime>();
+        for (int i = 0; i < n; i++)
+        {
+            if (signatures[i] is { } s) signatureMap[files[i]] = s;
+            if (taken[i] is { } t) timeMap[files[i]] = t;
+        }
+
+        int undecodable = Enumerable.Range(0, n).Count(i => !files[i].IsVideo && signatures[i] is null);
+        return new DuplicateReport(groups, matches, signatureMap, timeMap, n, undecodable);
+    }
+
+    private SignatureMatch Compare(ImageSignature a, ImageSignature b) => MatchTransformed ? a.CompareTo(b) : a.CompareUpright(b);
+
+    private bool IsSimilar(ImageSignature a, ImageSignature b)
+    {
+        var match = Compare(a, b);
+        return match.DifferenceDistance <= SimilarityThreshold && match.FrequencyDistance <= FrequencyThreshold;
+    }
+
+    /// <summary>
+    /// True unless both files record a capture time and the times differ. Sub-second
+    /// precision is used when both sides have it, so burst shots taken within the same
+    /// second are still told apart; otherwise whole seconds are compared.
+    /// </summary>
+    internal static bool SameMoment(DateTime? a, DateTime? b)
+    {
+        if (a is not { } x || b is not { } y) return true;
+        if (x.Millisecond > 0 && y.Millisecond > 0) return x == y;
+        return new DateTime(x.Year, x.Month, x.Day, x.Hour, x.Minute, x.Second) == new DateTime(y.Year, y.Month, y.Day, y.Hour, y.Minute, y.Second);
     }
 
     private static int Find(int[] parent, int i)

@@ -35,6 +35,7 @@ partial class MainForm
         runAllMenuItem = new ToolStripMenuItem();
         runAllSeparator = new ToolStripSeparator();
         findDuplicatesMenuItem = new ToolStripMenuItem();
+        findSimilarShotsMenuItem = new ToolStripMenuItem();
         findBlurryMenuItem = new ToolStripMenuItem();
         findScreenshotsMenuItem = new ToolStripMenuItem();
         findUnreadableMenuItem = new ToolStripMenuItem();
@@ -155,7 +156,7 @@ partial class MainForm
         //
         // analyseMenuItem
         //
-        analyseMenuItem.DropDownItems.AddRange(new ToolStripItem[] { runAllMenuItem, runAllSeparator, findDuplicatesMenuItem, findBlurryMenuItem, findScreenshotsMenuItem, findUnreadableMenuItem, findLivePhotosMenuItem, analyseSeparator, blurThresholdMenuItem });
+        analyseMenuItem.DropDownItems.AddRange(new ToolStripItem[] { runAllMenuItem, runAllSeparator, findDuplicatesMenuItem, findSimilarShotsMenuItem, findBlurryMenuItem, findScreenshotsMenuItem, findUnreadableMenuItem, findLivePhotosMenuItem, analyseSeparator, blurThresholdMenuItem });
         analyseMenuItem.Name = "analyseMenuItem";
         analyseMenuItem.Text = "&Analyse";
         //
@@ -176,6 +177,13 @@ partial class MainForm
         findDuplicatesMenuItem.ShortcutKeys = Keys.Control | Keys.D;
         findDuplicatesMenuItem.Text = "Find &Duplicates";
         findDuplicatesMenuItem.Click += FindDuplicatesMenuItem_Click;
+        //
+        // findSimilarShotsMenuItem
+        //
+        findSimilarShotsMenuItem.Name = "findSimilarShotsMenuItem";
+        findSimilarShotsMenuItem.ShortcutKeys = Keys.Control | Keys.Shift | Keys.D;
+        findSimilarShotsMenuItem.Text = "Find Similar S&hots";
+        findSimilarShotsMenuItem.Click += FindSimilarShotsMenuItem_Click;
         //
         // findBlurryMenuItem
         //
@@ -388,6 +396,7 @@ partial class MainForm
     private ToolStripMenuItem runAllMenuItem;
     private ToolStripSeparator runAllSeparator;
     private ToolStripMenuItem findDuplicatesMenuItem;
+    private ToolStripMenuItem findSimilarShotsMenuItem;
     private ToolStripMenuItem findBlurryMenuItem;
     private ToolStripMenuItem findScreenshotsMenuItem;
     private ToolStripMenuItem findUnreadableMenuItem;

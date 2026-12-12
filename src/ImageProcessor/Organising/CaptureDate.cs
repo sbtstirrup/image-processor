@@ -20,6 +20,27 @@ public static class CaptureDate
     /// <summary>Windows reports a missing date as 1601-01-01 (a zero FILETIME); anything before photography is treated as absent.</summary>
     private const int EarliestPlausibleYear = 1900;
 
+    /// <summary>
+    /// Capture time from the file itself only (EXIF with sub-second precision where the camera wrote it,
+    /// else a Takeout sidecar), synchronously and cheaply. Null when neither is present.
+    /// </summary>
+    public static DateTime? GetFromMetadata(ImageFile file)
+    {
+        if (!file.IsVideo)
+        {
+            var exif = ExifReader.Read(file.Path);
+            if (ParseExif(exif?.DateTimeOriginal) is { } taken)
+            {
+                if (exif?.SubSecTimeOriginal is { Length: > 0 } fraction && double.TryParse("0." + fraction.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out var seconds))
+                {
+                    taken = taken.AddMilliseconds(Math.Round(seconds * 1000));
+                }
+                return taken;
+            }
+        }
+        return ReadSidecar(file.Path);
+    }
+
     public static async Task<DateTime?> GetAsync(ImageFile file)
     {
         if (!file.IsVideo)

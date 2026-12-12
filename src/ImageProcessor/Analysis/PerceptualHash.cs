@@ -24,17 +24,16 @@ public static class PerceptualHash
         return bitmap is null ? null : Compute(bitmap);
     }
 
-    public static ulong Compute(SKBitmap bitmap)
+    public static ulong Compute(SKBitmap bitmap) => HashOf(ImageSignature.ToGrayGrid(bitmap, Rows, Columns));
+
+    /// <summary>Computes the hash from a square luminance grid (as <see cref="ImageSignature"/> builds).</summary>
+    public static ulong ComputeFromGrid(double[,] grid) => HashOf(Resample(grid, Rows, Columns));
+
+    /// <summary>Number of differing bits between two hashes (0 = identical).</summary>
+    public static int Distance(ulong a, ulong b) => BitOperations.PopCount(a ^ b);
+
+    private static ulong HashOf(double[,] gray)
     {
-        if (bitmap.ColorType != SKColorType.Bgra8888)
-        {
-            using var converted = bitmap.Copy(SKColorType.Bgra8888)
-                ?? throw new InvalidOperationException("Could not convert bitmap to BGRA.");
-            return Compute(converted);
-        }
-
-        var gray = ToGrayGrid(bitmap);
-
         ulong hash = 0;
         for (int r = 0; r < Rows; r++)
         {
@@ -50,50 +49,37 @@ public static class PerceptualHash
         return hash;
     }
 
-    /// <summary>Number of differing bits between two hashes (0 = identical).</summary>
-    public static int Distance(ulong a, ulong b) => BitOperations.PopCount(a ^ b);
-
-    /// <summary>
-    /// Averages the image into a 9x8 grid of luminance values. Area averaging
-    /// (rather than point sampling) makes the hash stable across resizes.
-    /// </summary>
-    private static double[,] ToGrayGrid(SKBitmap bitmap)
+    /// <summary>Area-averages a grid down to rows x columns, weighting partially covered cells by their overlap.</summary>
+    private static double[,] Resample(double[,] source, int rows, int columns)
     {
-        int width = bitmap.Width;
-        int height = bitmap.Height;
-        int rowBytes = bitmap.RowBytes;
-        var pixels = bitmap.GetPixelSpan();
-        var grid = new double[Rows, Columns];
+        int sourceRows = source.GetLength(0);
+        int sourceColumns = source.GetLength(1);
+        var result = new double[rows, columns];
+        double rowScale = (double)sourceRows / rows;
+        double columnScale = (double)sourceColumns / columns;
 
-        for (int r = 0; r < Rows; r++)
+        for (int r = 0; r < rows; r++)
         {
-            int y0 = r * height / Rows;
-            int y1 = Math.Max(y0 + 1, (r + 1) * height / Rows);
-            y1 = Math.Min(y1, height);
-            if (y0 >= height) y0 = height - 1;
-
-            for (int c = 0; c < Columns; c++)
+            double y0 = r * rowScale, y1 = (r + 1) * rowScale;
+            for (int c = 0; c < columns; c++)
             {
-                int x0 = c * width / Columns;
-                int x1 = Math.Max(x0 + 1, (c + 1) * width / Columns);
-                x1 = Math.Min(x1, width);
-                if (x0 >= width) x0 = width - 1;
-
-                double sum = 0;
-                int count = 0;
-                for (int y = y0; y < y1; y++)
+                double x0 = c * columnScale, x1 = (c + 1) * columnScale;
+                double sum = 0, weight = 0;
+                for (int sy = (int)y0; sy < Math.Min(sourceRows, Math.Ceiling(y1)); sy++)
                 {
-                    int offset = y * rowBytes + x0 * 4;
-                    for (int x = x0; x < x1; x++, offset += 4)
+                    double wy = Math.Min(y1, sy + 1) - Math.Max(y0, sy);
+                    if (wy <= 0) continue;
+                    for (int sx = (int)x0; sx < Math.Min(sourceColumns, Math.Ceiling(x1)); sx++)
                     {
-                        // BGRA byte order.
-                        sum += 0.114 * pixels[offset] + 0.587 * pixels[offset + 1] + 0.299 * pixels[offset + 2];
-                        count++;
+                        double wx = Math.Min(x1, sx + 1) - Math.Max(x0, sx);
+                        if (wx <= 0) continue;
+                        sum += source[sy, sx] * wx * wy;
+                        weight += wx * wy;
                     }
                 }
-                grid[r, c] = count == 0 ? 0 : sum / count;
+                result[r, c] = weight == 0 ? 0 : sum / weight;
             }
         }
-        return grid;
+        return result;
     }
 }

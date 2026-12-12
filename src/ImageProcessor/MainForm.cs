@@ -20,12 +20,15 @@ public partial class MainForm : Form
     private static readonly Color UnreadableForeColor = Color.FromArgb(90, 90, 90);
     private static readonly Color LivePhotoBackColor = Color.FromArgb(255, 243, 205);
     private static readonly Color LivePhotoForeColor = Color.FromArgb(120, 80, 0);
+    private static readonly Color SimilarShotBackColor = Color.FromArgb(240, 230, 250);
+    private static readonly Color SimilarShotForeColor = Color.FromArgb(90, 40, 140);
 
     private readonly AppSettings _settings = AppSettings.Load();
     private readonly List<ImageFile> _files = [];
     private readonly string? _initialFolder;
 
     private DuplicateReport? _duplicates;
+    private SimilarShotReport? _similarShots;
     private BlurReport? _blur;
     private ScreenshotReport? _screenshots;
     private ReadabilityReport? _readability;
@@ -193,6 +196,8 @@ public partial class MainForm : Form
 
     private async void FindDuplicatesMenuItem_Click(object? sender, EventArgs e) => await FindDuplicatesAsync();
 
+    private async void FindSimilarShotsMenuItem_Click(object? sender, EventArgs e) => await FindSimilarShotsAsync();
+
     private async void FindBlurryMenuItem_Click(object? sender, EventArgs e) => await FindBlurryAsync();
 
     private async void FindScreenshotsMenuItem_Click(object? sender, EventArgs e) => await FindScreenshotsAsync();
@@ -230,6 +235,7 @@ public partial class MainForm : Form
                 steps.Add(FindLivePhotosAsync);
             }
             steps.Add(FindDuplicatesAsync);
+            steps.Add(FindSimilarShotsAsync);
             steps.Add(FindBlurryAsync);
             steps.Add(FindScreenshotsAsync);
             steps.Add(FindUnreadableAsync);
@@ -306,6 +312,10 @@ public partial class MainForm : Form
         {
             Add("screenshots", _screenshots.Features.Where(kv => kv.Value.IsScreenshot).Select(kv => kv.Key));
         }
+        if (_similarShots is not null)
+        {
+            Add("similar shots (your call)", _similarShots.Alternates);
+        }
 
         return parts.Count == 0
             ? $"{prefix}: nothing flagged."
@@ -363,13 +373,13 @@ public partial class MainForm : Form
         bool busy = IsBusy || _runningAll;
         bool hasSelection = imageListView.SelectedItems.Count > 0;
         ImageFile? selected = hasSelection ? (ImageFile)imageListView.SelectedItems[0].Tag! : null;
-        bool inGroup = selected is not null && _duplicates?.Matches.ContainsKey(selected) == true;
+        var others = selected is null ? null : OthersInGroup(selected);
 
         deleteContextMenuItem.Enabled = !busy && hasSelection;
-        keepThisMenuItem.Enabled = !busy && inGroup;
-        keepThisMenuItem.Text = inGroup
-            ? $"&Keep this, move the other {_duplicates!.Matches[selected!].Group.Files.Count - 1:N0} copies to Recycle Bin..."
-            : "&Keep this, move other copies to Recycle Bin...";
+        keepThisMenuItem.Enabled = !busy && others is not null;
+        keepThisMenuItem.Text = others is null
+            ? "&Keep this, move other copies to Recycle Bin..."
+            : $"&Keep this, move the other {others.Value.Files.Count:N0} {others.Value.What} to Recycle Bin...";
         e.Cancel = !hasSelection;
     }
 
@@ -384,6 +394,28 @@ public partial class MainForm : Form
                 + (_files.Any(f => f.IsVideo) ? " Videos were compared for exact copies only." : "");
         },
         imagesOnly: false);
+
+    private Task<bool> FindSimilarShotsAsync(string prefix = "") => RunAnalysisAsync(
+        prefix + "Finding similar shots",
+        (progress, token) => new SimilarShotFinder().FindAsync(ImageFiles, _duplicates, progress, token),
+        report =>
+        {
+            _similarShots = report;
+            RefreshList();
+            statusLabel.Text = DescribeSimilarShots(report);
+        });
+
+    private static string DescribeSimilarShots(SimilarShotReport report)
+    {
+        var text = report.Groups.Count == 0
+            ? $"No similar shots among {report.FilesAnalysed:N0} image(s)."
+            : $"{report.Groups.Count:N0} group(s) of similar shots covering {report.Matches.Count:N0} file(s); the sharpest of each is highlighted, the other {report.Alternates.Count():N0} are yours to judge.";
+        if (report.FilesUndated > 0)
+        {
+            text += $" {report.FilesUndated:N0} image(s) have no capture time and were not considered.";
+        }
+        return text;
+    }
 
     private Task<bool> FindBlurryAsync(string prefix = "") => RunAnalysisAsync(
         prefix + "Measuring sharpness",
@@ -476,15 +508,28 @@ public partial class MainForm : Form
         }
 
         var keeper = (ImageFile)imageListView.SelectedItems[0].Tag!;
-        if (!_duplicates.Matches.TryGetValue(keeper, out var match))
+        if (OthersInGroup(keeper) is not { } others)
         {
-            statusLabel.Text = $"{keeper.RelativePath} is not in a duplicate group.";
+            statusLabel.Text = $"{keeper.RelativePath} is not in a duplicate or similar-shot group.";
             return;
         }
 
-        var others = match.Group.Files.Where(f => f != keeper).ToList();
-        await RemoveFilesAsync(others, $"other copies of {keeper.RelativePath}",
-            $"{keeper.RelativePath} is kept. The other {others.Count:N0} member(s) of duplicate group {match.Group.Id} are moved.");
+        await RemoveFilesAsync(others.Files, $"other {others.What} of {keeper.RelativePath}",
+            $"{keeper.RelativePath} is kept. The other {others.Files.Count:N0} member(s) of {others.GroupName} are moved.");
+    }
+
+    /// <summary>The other members of the duplicate or similar-shot group <paramref name="file"/> belongs to, if any.</summary>
+    private (IReadOnlyList<ImageFile> Files, string What, string GroupName)? OthersInGroup(ImageFile file)
+    {
+        if (_duplicates?.Matches.TryGetValue(file, out var duplicate) == true)
+        {
+            return (duplicate.Group.Files.Where(f => f != file).ToList(), "copies", $"duplicate group {duplicate.Group.Id}");
+        }
+        if (_similarShots?.Matches.TryGetValue(file, out var similar) == true)
+        {
+            return (similar.Group.Files.Where(f => f != file).ToList(), "similar shots", $"similar-shot group {similar.Group.Id}");
+        }
+        return null;
     }
 
     /// <summary>
@@ -657,6 +702,7 @@ public partial class MainForm : Form
     /// <summary>True when any analysis has flagged the file.</summary>
     private bool IsFlagged(ImageFile file) =>
         (_duplicates?.Matches.TryGetValue(file, out var m) == true && !m.IsBest)
+        || (_similarShots?.Matches.TryGetValue(file, out var s) == true && !s.IsSharpest)
         || _blur?.IsBlurry(file, _settings.BlurThreshold) == true
         || _screenshots?.IsScreenshot(file) == true
         || _readability?.IsUnreadable(file) == true
@@ -671,6 +717,7 @@ public partial class MainForm : Form
     private void RemoveFromReports(ImageFile file)
     {
         _duplicates = _duplicates?.Without(file);
+        _similarShots = _similarShots?.Without(file);
         _blur = _blur?.Without(file);
         _screenshots = _screenshots?.Without(file);
         _readability = _readability?.Without(file);
@@ -839,21 +886,36 @@ public partial class MainForm : Form
     private void RefreshList()
     {
         var duplicates = _duplicates;
+        var similarShots = _similarShots;
         var blur = _blur;
         var screenshots = _screenshots;
         var readability = _readability;
         var livePhotos = _livePhotos;
         double threshold = _settings.BlurThreshold;
-        bool hasResults = duplicates is not null || blur is not null || screenshots is not null || readability is not null || livePhotos is not null;
+        bool hasResults = duplicates is not null || similarShots is not null || blur is not null || screenshots is not null || readability is not null || livePhotos is not null;
         bool onlyFlagged = onlyFlaggedCheckBox.Checked && hasResults;
 
         imageListView.BeginUpdate();
         imageListView.Items.Clear();
         imageListView.Groups.Clear();
-        imageListView.ShowGroups = duplicates is not null;
+        imageListView.ShowGroups = duplicates is not null || similarShots is not null;
 
         var items = new List<ListViewItem>(_files.Count);
-        ListViewGroup? restGroup = null;
+        var grouped = new HashSet<ImageFile>();
+
+        // Per-file issues that apply whether or not the file sits in a group.
+        List<string> CommonIssues(ImageFile file, out bool blurry, out bool screenshot, out bool unreadable)
+        {
+            blurry = blur?.IsBlurry(file, threshold) == true;
+            screenshot = screenshots?.IsScreenshot(file) == true;
+            string? reason = null;
+            unreadable = readability?.Problems.TryGetValue(file, out reason) == true;
+            var issues = new List<string>(4);
+            if (blurry) issues.Add("Blurry");
+            if (screenshot) issues.Add("Screenshot");
+            if (unreadable) issues.Add($"Unreadable: {reason}");
+            return issues;
+        }
 
         if (duplicates is not null)
         {
@@ -866,70 +928,73 @@ public partial class MainForm : Form
 
                 foreach (var file in group.Files)
                 {
+                    grouped.Add(file);
                     var match = duplicates.Matches[file];
-                    var issues = new List<string>
-                    {
-                        match.IsBest ? "Best quality - keep" : match.IsExact ? "Exact duplicate" : "Similar"
-                    };
-                    bool blurry = blur?.IsBlurry(file, threshold) == true;
-                    bool screenshot = screenshots?.IsScreenshot(file) == true;
-                    if (blurry)
-                    {
-                        issues.Add("Blurry");
-                    }
-                    if (screenshot)
-                    {
-                        issues.Add("Screenshot");
-                    }
-                    string? reason = null;
-                    bool unreadable = readability?.Problems.TryGetValue(file, out reason) == true;
-                    if (unreadable)
-                    {
-                        issues.Add($"Unreadable: {reason}");
-                    }
+                    var issues = CommonIssues(file, out bool blurry, out bool screenshot, out bool unreadable);
+                    issues.Insert(0, match.Describe());
 
-                    var item = CreateItem(file, issues, match.Quality?.Sharpness ?? SharpnessOf(blur, file));
+                    var item = CreateItem(file, issues, match.Quality?.Sharpness ?? SharpnessOf(blur, file), DescribeDuplicate(match));
                     item.Group = listGroup;
-                    Style(item, best: match.IsBest, blurry, screenshot, unreadable, livePhoto: false);
+                    Style(item, best: match.IsBest, blurry, screenshot, unreadable, livePhoto: false, similarShot: false);
                     items.Add(item);
                 }
             }
+        }
 
-            if (!onlyFlagged || blur is not null || screenshots is not null || readability is not null || livePhotos is not null)
+        if (similarShots is not null)
+        {
+            foreach (var group in similarShots.Groups)
             {
-                restGroup = new ListViewGroup("Not duplicated");
-                imageListView.Groups.Add(restGroup);
+                var listGroup = new ListViewGroup($"Similar shots {group.Id}: {group.Files.Count} taken within {group.Span.TotalSeconds:0.#} s");
+                imageListView.Groups.Add(listGroup);
+
+                foreach (var file in group.Files)
+                {
+                    grouped.Add(file);
+                    var match = similarShots.Matches[file];
+                    var issues = CommonIssues(file, out bool blurry, out bool screenshot, out bool unreadable);
+                    issues.Insert(0, match.Describe());
+
+                    var item = CreateItem(file, issues, match.Sharpness, match.IsSharpest ? null : $"differs by {match.Distance} of 64 bits");
+                    item.Group = listGroup;
+                    Style(item, best: match.IsSharpest, blurry, screenshot, unreadable, livePhoto: false, similarShot: !match.IsSharpest);
+                    items.Add(item);
+                }
             }
+        }
+
+        ListViewGroup? restGroup = null;
+        if (imageListView.ShowGroups)
+        {
+            restGroup = new ListViewGroup(duplicates is not null && similarShots is not null ? "Not duplicated or similar" : duplicates is not null ? "Not duplicated" : "Not similar");
+            imageListView.Groups.Add(restGroup);
         }
 
         foreach (var file in _files)
         {
-            if (duplicates?.Matches.ContainsKey(file) == true)
+            if (grouped.Contains(file))
             {
                 continue;
             }
 
-            bool blurry = blur?.IsBlurry(file, threshold) == true;
-            bool screenshot = screenshots?.IsScreenshot(file) == true;
-            string? reason = null;
-            bool unreadable = readability?.Problems.TryGetValue(file, out reason) == true;
+            var issues = CommonIssues(file, out bool blurry, out bool screenshot, out bool unreadable);
             LivePhotoClip? clip = null;
             bool livePhoto = livePhotos?.Clips.TryGetValue(file, out clip) == true;
             if (onlyFlagged && !blurry && !screenshot && !unreadable && !livePhoto)
             {
                 continue;
             }
-
-            var issues = new List<string>(3);
-            if (blurry) issues.Add("Blurry");
-            if (screenshot) issues.Add("Screenshot");
-            if (unreadable) issues.Add($"Unreadable: {reason}");
             if (livePhoto) issues.Add(clip!.Describe());
 
             var item = CreateItem(file, issues, SharpnessOf(blur, file), livePhoto ? $"clip {VideoDecoder.FormatDuration(clip!.Duration)}" : null);
             item.Group = restGroup;
-            Style(item, best: false, blurry, screenshot, unreadable, livePhoto);
+            Style(item, best: false, blurry, screenshot, unreadable, livePhoto, similarShot: false);
             items.Add(item);
+        }
+
+        if (restGroup is not null && items.All(i => i.Group != restGroup))
+        {
+            imageListView.Groups.Remove(restGroup);
         }
 
         imageListView.Items.AddRange(items.ToArray());
@@ -946,7 +1011,7 @@ public partial class MainForm : Form
     private static double? SharpnessOf(BlurReport? blur, ImageFile file) =>
         blur is not null && blur.Sharpness.TryGetValue(file, out var s) ? s : null;
 
-    private void Style(ListViewItem item, bool best, bool blurry, bool screenshot, bool unreadable, bool livePhoto)
+    private void Style(ListViewItem item, bool best, bool blurry, bool screenshot, bool unreadable, bool livePhoto, bool similarShot)
     {
         if (unreadable)
         {
@@ -974,6 +1039,30 @@ public partial class MainForm : Form
             item.BackColor = ScreenshotBackColor;
             item.ForeColor = ScreenshotForeColor;
         }
+        else if (similarShot)
+        {
+            item.BackColor = SimilarShotBackColor;
+            item.ForeColor = SimilarShotForeColor;
+        }
+    }
+
+    /// <summary>Quality-column detail for a duplicate: size, sharpness, why it lost, and how it differs from the best copy.</summary>
+    private static string? DescribeDuplicate(DuplicateMatch match)
+    {
+        var parts = new List<string>(3);
+        if (match.Quality is { } quality)
+        {
+            parts.Add($"{quality.Width}x{quality.Height}, sharpness {quality.Sharpness:0}");
+            if (!match.IsBest && quality.DescribeWeaknesses() is { Length: > 0 } weaknesses)
+            {
+                parts.Add(weaknesses);
+            }
+        }
+        if (match.Match is { } m && !match.IsExact)
+        {
+            parts.Add($"differs by {m.Distance} of 64 bits");
+        }
+        return parts.Count == 0 ? null : string.Join("; ", parts);
     }
 
     private ListViewItem CreateItem(ImageFile file, IReadOnlyList<string> issues, double? sharpness, string? extraDetail = null)
@@ -983,17 +1072,13 @@ public partial class MainForm : Form
         item.SubItems.Add(file.LastWriteTime.ToString("yyyy-MM-dd HH:mm"));
         item.SubItems.Add(string.Join(", ", issues));
 
-        var quality = _duplicates?.Matches.GetValueOrDefault(file)?.Quality;
         var details = new List<string>(3);
         if (extraDetail is not null)
         {
             details.Add(extraDetail);
         }
-        if (quality is not null)
-        {
-            details.Add($"{quality.Width}x{quality.Height}, sharpness {quality.Sharpness:0}");
-        }
-        else if (sharpness is { } s)
+        bool sharpnessShown = extraDetail?.Contains("sharpness", StringComparison.Ordinal) == true;
+        if (sharpness is { } s && !sharpnessShown)
         {
             details.Add($"sharpness {s:0}");
         }
@@ -1036,6 +1121,7 @@ public partial class MainForm : Form
         openFolderMenuItem.Enabled = !busy;
         runAllMenuItem.Enabled = canAnalyse;
         findDuplicatesMenuItem.Enabled = canAnalyse;
+        findSimilarShotsMenuItem.Enabled = canAnalyse;
         findBlurryMenuItem.Enabled = canAnalyse;
         findScreenshotsMenuItem.Enabled = canAnalyse;
         findUnreadableMenuItem.Enabled = canAnalyse;

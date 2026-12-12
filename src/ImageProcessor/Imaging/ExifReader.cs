@@ -4,7 +4,7 @@ using System.Text;
 namespace ImageProcessor.Imaging;
 
 /// <summary>The subset of EXIF metadata useful for telling camera photos from generated images.</summary>
-public sealed record ExifInfo(string? Make, string? Model, string? Software, bool HasExposureData, string? DateTimeOriginal)
+public sealed record ExifInfo(string? Make, string? Model, string? Software, bool HasExposureData, string? DateTimeOriginal, string? SubSecTimeOriginal = null)
 {
     /// <summary>True when the file carries the tags a camera writes (make/model or exposure settings).</summary>
     public bool LooksLikeCamera => HasExposureData || !string.IsNullOrWhiteSpace(Make) || !string.IsNullOrWhiteSpace(Model);
@@ -24,6 +24,7 @@ public static class ExifReader
     private const ushort TagFNumber = 0x829D;
     private const ushort TagIso = 0x8827;
     private const ushort TagDateTimeOriginal = 0x9003;
+    private const ushort TagSubSecTimeOriginal = 0x9291;
 
     public static ExifInfo? Read(string path)
     {
@@ -94,7 +95,7 @@ public static class ExifReader
         }
 
         uint ifd0 = ReadU32(tiff, 4, little);
-        string? make = null, model = null, software = null, dateTaken = null;
+        string? make = null, model = null, software = null, dateTaken = null, subSeconds = null;
         bool hasExposure = false;
         uint exifIfd = 0;
 
@@ -123,11 +124,14 @@ public static class ExifReader
                     case TagDateTimeOriginal:
                         dateTaken = ReadAscii(tiff, type, count, valueOffset, little);
                         break;
+                    case TagSubSecTimeOriginal:
+                        subSeconds = ReadAscii(tiff, type, count, valueOffset, little);
+                        break;
                 }
             }
         }
 
-        return new ExifInfo(make, model, software, hasExposure, dateTaken);
+        return new ExifInfo(make, model, software, hasExposure, dateTaken, subSeconds);
     }
 
     /// <summary>Yields (tag, type, count, offset-of-value-field) for each entry in an IFD.</summary>

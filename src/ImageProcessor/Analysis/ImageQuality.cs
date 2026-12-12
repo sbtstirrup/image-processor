@@ -1,13 +1,16 @@
+using System.Text.RegularExpressions;
 using ImageProcessor.Imaging;
 using SkiaSharp;
 
 namespace ImageProcessor.Analysis;
 
 /// <summary>
-/// Measures of an image used to rank duplicates. Ranking order: more pixels,
-/// then sharper, then larger file (less compression).
+/// Measures of an image used to rank duplicates. Ranking order: camera metadata
+/// intact (the original, as opposed to an export or a messaging-app copy), then
+/// more pixels, then an original-looking file name, then sharper, then larger
+/// file (less compression).
 /// </summary>
-public sealed record ImageQuality(int Width, int Height, double Sharpness, long FileSize) : IComparable<ImageQuality>
+public sealed partial record ImageQuality(int Width, int Height, double Sharpness, long FileSize, bool HasCameraExif, int NameRank) : IComparable<ImageQuality>
 {
     /// <summary>Longest side to decode to when measuring sharpness.</summary>
     public const int DecodeSize = 512;
@@ -35,7 +38,8 @@ public sealed record ImageQuality(int Width, int Height, double Sharpness, long 
             return null;
         }
 
-        return new ImageQuality(width, height, LaplacianVariance(bitmap), fileSize);
+        bool hasExif = ExifReader.Read(path)?.LooksLikeCamera == true;
+        return new ImageQuality(width, height, LaplacianVariance(bitmap), fileSize, hasExif, RankName(path));
     }
 
     /// <summary>
@@ -91,13 +95,47 @@ public sealed record ImageQuality(int Width, int Height, double Sharpness, long 
         return sumSquares / count - mean * mean;
     }
 
+    /// <summary>
+    /// 0 for a name a camera or phone would write (IMG_1234, DSC_0001, 20180420_164721, PXL_...),
+    /// 1 for any other plain name, 2 for a name that marks a copy or an edit
+    /// ("IMG_1234 (1)", "Copy of ...", "... - Copy", "IMG_1234-edited", "IMG_1234~2").
+    /// </summary>
+    public static int RankName(string path)
+    {
+        string name = Path.GetFileNameWithoutExtension(path);
+        if (CopyMarker().IsMatch(name))
+        {
+            return 2;
+        }
+        return CameraName().IsMatch(name) ? 0 : 1;
+    }
+
+    [GeneratedRegex(@"(\s\(\d+\)$|^Copy of\s|\s-\s?Copy(\s\(\d+\))?$|[-_ ]\(?(edited|edit|copy|kopie)\)?$|~\d+$)", RegexOptions.IgnoreCase)]
+    private static partial Regex CopyMarker();
+
+    [GeneratedRegex(@"^(IMG|IMG_E|DSC|DSCN|DSCF|DSC_|PXL|MVIMG|P|_MG|DJI|GOPR|PANO|VID)[-_]?\d{3,}|^\d{8}[-_]\d{6}|^\d{4}-\d{2}-\d{2}[ _]\d{2}[.:_-]\d{2}", RegexOptions.IgnoreCase)]
+    private static partial Regex CameraName();
+
     public int CompareTo(ImageQuality? other)
     {
         if (other is null) return 1;
-        int c = PixelCount.CompareTo(other.PixelCount);
+        int c = HasCameraExif.CompareTo(other.HasCameraExif);
+        if (c != 0) return c;
+        c = PixelCount.CompareTo(other.PixelCount);
+        if (c != 0) return c;
+        c = other.NameRank.CompareTo(NameRank);
         if (c != 0) return c;
         c = Sharpness.CompareTo(other.Sharpness);
         if (c != 0) return c;
         return FileSize.CompareTo(other.FileSize);
+    }
+
+    /// <summary>Short reasons this copy ranks below a better one, for display; empty when there are none.</summary>
+    public string DescribeWeaknesses()
+    {
+        var parts = new List<string>(2);
+        if (!HasCameraExif) parts.Add("no camera metadata");
+        if (NameRank == 2) parts.Add("copy-style name");
+        return string.Join(", ", parts);
     }
 }
