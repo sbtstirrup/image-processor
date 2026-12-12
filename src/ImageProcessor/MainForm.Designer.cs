@@ -21,6 +21,7 @@ partial class MainForm
         fileMenuItem = new ToolStripMenuItem();
         openFolderMenuItem = new ToolStripMenuItem();
         deleteMenuItem = new ToolStripMenuItem();
+        deleteLivePhotoClipsMenuItem = new ToolStripMenuItem();
         fileSeparator = new ToolStripSeparator();
         exitMenuItem = new ToolStripMenuItem();
         analyseMenuItem = new ToolStripMenuItem();
@@ -28,6 +29,7 @@ partial class MainForm
         findBlurryMenuItem = new ToolStripMenuItem();
         findScreenshotsMenuItem = new ToolStripMenuItem();
         findUnreadableMenuItem = new ToolStripMenuItem();
+        findLivePhotosMenuItem = new ToolStripMenuItem();
         analyseSeparator = new ToolStripSeparator();
         blurThresholdMenuItem = new ToolStripMenuItem();
         topPanel = new TableLayoutPanel();
@@ -64,7 +66,7 @@ partial class MainForm
         //
         // fileMenuItem
         //
-        fileMenuItem.DropDownItems.AddRange(new ToolStripItem[] { openFolderMenuItem, deleteMenuItem, fileSeparator, exitMenuItem });
+        fileMenuItem.DropDownItems.AddRange(new ToolStripItem[] { openFolderMenuItem, deleteMenuItem, deleteLivePhotoClipsMenuItem, fileSeparator, exitMenuItem });
         fileMenuItem.Name = "fileMenuItem";
         fileMenuItem.Text = "&File";
         //
@@ -82,6 +84,12 @@ partial class MainForm
         deleteMenuItem.Text = "Move to &Recycle Bin";
         deleteMenuItem.Click += DeleteMenuItem_Click;
         //
+        // deleteLivePhotoClipsMenuItem
+        //
+        deleteLivePhotoClipsMenuItem.Name = "deleteLivePhotoClipsMenuItem";
+        deleteLivePhotoClipsMenuItem.Text = "Move &Live Photo Clips to Recycle Bin...";
+        deleteLivePhotoClipsMenuItem.Click += DeleteLivePhotoClipsMenuItem_Click;
+        //
         // fileSeparator
         //
         fileSeparator.Name = "fileSeparator";
@@ -94,7 +102,7 @@ partial class MainForm
         //
         // analyseMenuItem
         //
-        analyseMenuItem.DropDownItems.AddRange(new ToolStripItem[] { findDuplicatesMenuItem, findBlurryMenuItem, findScreenshotsMenuItem, findUnreadableMenuItem, analyseSeparator, blurThresholdMenuItem });
+        analyseMenuItem.DropDownItems.AddRange(new ToolStripItem[] { findDuplicatesMenuItem, findBlurryMenuItem, findScreenshotsMenuItem, findUnreadableMenuItem, findLivePhotosMenuItem, analyseSeparator, blurThresholdMenuItem });
         analyseMenuItem.Name = "analyseMenuItem";
         analyseMenuItem.Text = "&Analyse";
         //
@@ -125,6 +133,13 @@ partial class MainForm
         findUnreadableMenuItem.ShortcutKeys = Keys.Control | Keys.U;
         findUnreadableMenuItem.Text = "Find &Unreadable Images";
         findUnreadableMenuItem.Click += FindUnreadableMenuItem_Click;
+        //
+        // findLivePhotosMenuItem
+        //
+        findLivePhotosMenuItem.Name = "findLivePhotosMenuItem";
+        findLivePhotosMenuItem.ShortcutKeys = Keys.Control | Keys.L;
+        findLivePhotosMenuItem.Text = "Find &Live Photo Clips";
+        findLivePhotosMenuItem.Click += FindLivePhotosMenuItem_Click;
         //
         // analyseSeparator
         //
@@ -293,6 +308,7 @@ partial class MainForm
     private ToolStripMenuItem fileMenuItem;
     private ToolStripMenuItem openFolderMenuItem;
     private ToolStripMenuItem deleteMenuItem;
+    private ToolStripMenuItem deleteLivePhotoClipsMenuItem;
     private ToolStripSeparator fileSeparator;
     private ToolStripMenuItem exitMenuItem;
     private ToolStripMenuItem analyseMenuItem;
@@ -300,6 +316,7 @@ partial class MainForm
     private ToolStripMenuItem findBlurryMenuItem;
     private ToolStripMenuItem findScreenshotsMenuItem;
     private ToolStripMenuItem findUnreadableMenuItem;
+    private ToolStripMenuItem findLivePhotosMenuItem;
     private ToolStripSeparator analyseSeparator;
     private ToolStripMenuItem blurThresholdMenuItem;
     private TableLayoutPanel topPanel;

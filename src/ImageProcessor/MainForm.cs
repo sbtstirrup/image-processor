@@ -17,6 +17,8 @@ public partial class MainForm : Form
     private static readonly Color ScreenshotForeColor = Color.FromArgb(30, 50, 140);
     private static readonly Color UnreadableBackColor = Color.FromArgb(232, 232, 232);
     private static readonly Color UnreadableForeColor = Color.FromArgb(90, 90, 90);
+    private static readonly Color LivePhotoBackColor = Color.FromArgb(255, 243, 205);
+    private static readonly Color LivePhotoForeColor = Color.FromArgb(120, 80, 0);
 
     private readonly AppSettings _settings = AppSettings.Load();
     private readonly List<ImageFile> _files = [];
@@ -26,6 +28,7 @@ public partial class MainForm : Form
     private BlurReport? _blur;
     private ScreenshotReport? _screenshots;
     private ReadabilityReport? _readability;
+    private LivePhotoReport? _livePhotos;
     private Font? _bestFont;
 
     private string? _currentFolder;
@@ -95,10 +98,7 @@ public partial class MainForm : Form
 
         try
         {
-            Microsoft.VisualBasic.FileIO.FileSystem.DeleteFile(
-                file.Path,
-                Microsoft.VisualBasic.FileIO.UIOption.OnlyErrorDialogs,
-                Microsoft.VisualBasic.FileIO.RecycleOption.SendToRecycleBin);
+            RecycleFile(file.Path);
         }
         catch (Exception ex)
         {
@@ -107,10 +107,7 @@ public partial class MainForm : Form
         }
 
         _files.Remove(file);
-        _duplicates = _duplicates?.Without(file);
-        _blur = _blur?.Without(file);
-        _screenshots = _screenshots?.Without(file);
-        _readability = _readability?.Without(file);
+        RemoveFromReports(file);
         RefreshList();
 
         if (imageListView.Items.Count > 0)
@@ -141,6 +138,7 @@ public partial class MainForm : Form
         _blur = null;
         _screenshots = null;
         _readability = null;
+        _livePhotos = null;
         onlyFlaggedCheckBox.Checked = false;
         RefreshList();
         ClearPreview();
@@ -236,6 +234,124 @@ public partial class MainForm : Form
             });
     }
 
+    private async void FindLivePhotosMenuItem_Click(object? sender, EventArgs e)
+    {
+        if (IsBusy || !_files.Any(f => f.IsVideo))
+        {
+            if (!IsBusy) statusLabel.Text = "No videos in this folder.";
+            return;
+        }
+
+        await RunAnalysisAsync(
+            "Finding Live Photo clips",
+            (progress, token) => new LivePhotoDetector().AnalyseAsync(_files.ToArray(), progress, token),
+            report =>
+            {
+                _livePhotos = report;
+                RefreshList();
+                statusLabel.Text = DescribeLivePhotos(report);
+            },
+            imagesOnly: false);
+    }
+
+    private static string DescribeLivePhotos(LivePhotoReport report)
+    {
+        if (report.Clips.Count == 0)
+        {
+            return $"No Live Photo clips among {report.VideosAnalysed:N0} video(s).";
+        }
+
+        var withPhoto = report.ClipsWithPhoto.ToList();
+        int orphans = report.Clips.Count - withPhoto.Count;
+        var text = $"{report.Clips.Count:N0} Live Photo clip(s) found: {withPhoto.Count:N0} still have their photo ({FormatSize(withPhoto.Sum(f => f.Length))}, removable via File menu)";
+        text += orphans > 0 ? $", {orphans:N0} no longer do." : ".";
+        if (report.VideosUnreadable > 0)
+        {
+            text += $" {report.VideosUnreadable:N0} video(s) could not be read.";
+        }
+        return text;
+    }
+
+    private async void DeleteLivePhotoClipsMenuItem_Click(object? sender, EventArgs e)
+    {
+        if (IsBusy || _livePhotos is null)
+        {
+            return;
+        }
+
+        var clips = _livePhotos.ClipsWithPhoto.ToList();
+        if (clips.Count == 0)
+        {
+            statusLabel.Text = "No Live Photo clips with a surviving photo to remove.";
+            return;
+        }
+
+        var answer = MessageBox.Show(this,
+            $"Move {clips.Count:N0} Live Photo clip(s) ({FormatSize(clips.Sum(f => f.Length))}) to the Recycle Bin?\n\n" +
+            "Only clips whose photo is still present are included. The photos themselves are not touched.",
+            "Move Live Photo clips to Recycle Bin", MessageBoxButtons.OKCancel, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2);
+        if (answer != DialogResult.OK)
+        {
+            return;
+        }
+
+        var cts = new CancellationTokenSource();
+        var token = cts.Token;
+        _operationCts = cts;
+        BeginOperation(determinate: true);
+        progressBar.Maximum = clips.Count;
+        progressBar.Value = 0;
+        _previewCts?.Cancel();
+        ClearPreview();
+
+        int moved = 0, failed = 0;
+        long bytes = 0;
+        foreach (var clip in clips)
+        {
+            if (token.IsCancellationRequested)
+            {
+                break;
+            }
+
+            try
+            {
+                await Task.Run(() => RecycleFile(clip.Path), CancellationToken.None);
+                _files.Remove(clip);
+                RemoveFromReports(clip);
+                moved++;
+                bytes += clip.Length;
+            }
+            catch (Exception)
+            {
+                failed++;
+            }
+
+            progressBar.Value = moved + failed;
+            statusLabel.Text = $"Moving Live Photo clips to the Recycle Bin... {moved + failed:N0} of {clips.Count:N0}";
+        }
+
+        EndOperation(cts);
+        RefreshList();
+        statusLabel.Text = $"Moved {moved:N0} Live Photo clip(s) ({FormatSize(bytes)}) to the Recycle Bin."
+            + (failed > 0 ? $" {failed:N0} could not be moved." : "")
+            + (token.IsCancellationRequested ? " Cancelled before finishing." : "");
+    }
+
+    private static void RecycleFile(string path) =>
+        Microsoft.VisualBasic.FileIO.FileSystem.DeleteFile(
+            path,
+            Microsoft.VisualBasic.FileIO.UIOption.OnlyErrorDialogs,
+            Microsoft.VisualBasic.FileIO.RecycleOption.SendToRecycleBin);
+
+    private void RemoveFromReports(ImageFile file)
+    {
+        _duplicates = _duplicates?.Without(file);
+        _blur = _blur?.Without(file);
+        _screenshots = _screenshots?.Without(file);
+        _readability = _readability?.Without(file);
+        _livePhotos = _livePhotos?.Without(file);
+    }
+
     private static string DescribeScreenshots(ScreenshotReport report)
     {
         var text = $"{report.CountScreenshots():N0} of {report.FilesAnalysed:N0} image(s) look like screenshots.";
@@ -286,11 +402,12 @@ public partial class MainForm : Form
     private async Task RunAnalysisAsync<TReport>(
         string verb,
         Func<IProgress<AnalysisProgress>, CancellationToken, Task<TReport>> run,
-        Action<TReport> apply)
+        Action<TReport> apply,
+        bool imagesOnly = true)
     {
-        if (IsBusy || ImageFiles.Length == 0)
+        if (IsBusy || (imagesOnly && ImageFiles.Length == 0))
         {
-            statusLabel.Text = _files.Count > 0 && !IsBusy ? "No images to analyse; videos are not analysed yet." : statusLabel.Text;
+            statusLabel.Text = _files.Count > 0 && !IsBusy ? "No images to analyse; use Find Live Photo Clips for videos." : statusLabel.Text;
             return;
         }
 
@@ -298,7 +415,7 @@ public partial class MainForm : Form
         var token = cts.Token;
         _operationCts = cts;
         BeginOperation(determinate: true);
-        progressBar.Maximum = ImageFiles.Length;
+        progressBar.Maximum = imagesOnly ? ImageFiles.Length : _files.Count;
         progressBar.Value = 0;
         statusLabel.Text = $"{verb}...";
 
@@ -318,7 +435,10 @@ public partial class MainForm : Form
         {
             var report = await run(progress, token);
             apply(report);
-            statusLabel.Text += VideosSkippedNote();
+            if (imagesOnly)
+            {
+                statusLabel.Text += VideosSkippedNote();
+            }
         }
         catch (OperationCanceledException)
         {
@@ -387,8 +507,9 @@ public partial class MainForm : Form
         var blur = _blur;
         var screenshots = _screenshots;
         var readability = _readability;
+        var livePhotos = _livePhotos;
         double threshold = _settings.BlurThreshold;
-        bool hasResults = duplicates is not null || blur is not null || screenshots is not null || readability is not null;
+        bool hasResults = duplicates is not null || blur is not null || screenshots is not null || readability is not null || livePhotos is not null;
         bool onlyFlagged = onlyFlaggedCheckBox.Checked && hasResults;
 
         imageListView.BeginUpdate();
@@ -434,12 +555,12 @@ public partial class MainForm : Form
 
                     var item = CreateItem(file, issues, match.Quality?.Sharpness ?? SharpnessOf(blur, file));
                     item.Group = listGroup;
-                    Style(item, best: match.IsBest, blurry, screenshot, unreadable);
+                    Style(item, best: match.IsBest, blurry, screenshot, unreadable, livePhoto: false);
                     items.Add(item);
                 }
             }
 
-            if (!onlyFlagged || blur is not null || screenshots is not null || readability is not null)
+            if (!onlyFlagged || blur is not null || screenshots is not null || readability is not null || livePhotos is not null)
             {
                 restGroup = new ListViewGroup("Not duplicated");
                 imageListView.Groups.Add(restGroup);
@@ -457,7 +578,9 @@ public partial class MainForm : Form
             bool screenshot = screenshots?.IsScreenshot(file) == true;
             string? reason = null;
             bool unreadable = readability?.Problems.TryGetValue(file, out reason) == true;
-            if (onlyFlagged && !blurry && !screenshot && !unreadable)
+            LivePhotoClip? clip = null;
+            bool livePhoto = livePhotos?.Clips.TryGetValue(file, out clip) == true;
+            if (onlyFlagged && !blurry && !screenshot && !unreadable && !livePhoto)
             {
                 continue;
             }
@@ -466,10 +589,11 @@ public partial class MainForm : Form
             if (blurry) issues.Add("Blurry");
             if (screenshot) issues.Add("Screenshot");
             if (unreadable) issues.Add($"Unreadable: {reason}");
+            if (livePhoto) issues.Add(clip!.Describe());
 
-            var item = CreateItem(file, issues, SharpnessOf(blur, file));
+            var item = CreateItem(file, issues, SharpnessOf(blur, file), livePhoto ? $"clip {VideoDecoder.FormatDuration(clip!.Duration)}" : null);
             item.Group = restGroup;
-            Style(item, best: false, blurry, screenshot, unreadable);
+            Style(item, best: false, blurry, screenshot, unreadable, livePhoto);
             items.Add(item);
         }
 
@@ -483,12 +607,17 @@ public partial class MainForm : Form
     private static double? SharpnessOf(BlurReport? blur, ImageFile file) =>
         blur is not null && blur.Sharpness.TryGetValue(file, out var s) ? s : null;
 
-    private void Style(ListViewItem item, bool best, bool blurry, bool screenshot, bool unreadable)
+    private void Style(ListViewItem item, bool best, bool blurry, bool screenshot, bool unreadable, bool livePhoto)
     {
         if (unreadable)
         {
             item.BackColor = UnreadableBackColor;
             item.ForeColor = UnreadableForeColor;
+        }
+        else if (livePhoto)
+        {
+            item.BackColor = LivePhotoBackColor;
+            item.ForeColor = LivePhotoForeColor;
         }
         else if (best)
         {
@@ -508,7 +637,7 @@ public partial class MainForm : Form
         }
     }
 
-    private ListViewItem CreateItem(ImageFile file, IReadOnlyList<string> issues, double? sharpness)
+    private ListViewItem CreateItem(ImageFile file, IReadOnlyList<string> issues, double? sharpness, string? extraDetail = null)
     {
         var item = new ListViewItem(file.RelativePath) { Tag = file };
         item.SubItems.Add(FormatSize(file.Length));
@@ -517,6 +646,10 @@ public partial class MainForm : Form
 
         var quality = _duplicates?.Matches.GetValueOrDefault(file)?.Quality;
         var details = new List<string>(3);
+        if (extraDetail is not null)
+        {
+            details.Add(extraDetail);
+        }
         if (quality is not null)
         {
             details.Add($"{quality.Width}x{quality.Height}, sharpness {quality.Sharpness:0}");
@@ -565,6 +698,8 @@ public partial class MainForm : Form
         findBlurryMenuItem.Enabled = canAnalyse;
         findScreenshotsMenuItem.Enabled = canAnalyse;
         findUnreadableMenuItem.Enabled = canAnalyse;
+        findLivePhotosMenuItem.Enabled = !IsBusy && _files.Any(f => f.IsVideo);
+        deleteLivePhotoClipsMenuItem.Enabled = !IsBusy && _livePhotos?.ClipsWithPhoto.Any() == true;
         deleteMenuItem.Enabled = !IsBusy && imageListView.SelectedItems.Count > 0;
     }
 

@@ -28,6 +28,11 @@ A Windows Forms (.NET 10, Windows 10 SDK 19041 or later) desktop app for tidying
   the way the preview does and flags the ones that fail, with a reason (HEIC or TIFF not supported,
   empty, truncated, corrupt, not an image). Flagged rows are greyed. Selecting an unreadable file
   also shows the reason in the status bar.
+- Find Live Photo clips (Analyse > Find Live Photo Clips, Ctrl+L): videos of 5 s or less that sit
+  next to a still image with the same base name are flagged as that photo's Live Photo clip, tinted
+  amber. In a Google Takeout export (recognised by its JSON sidecars) a short clip with no sidecar
+  of its own is flagged as an orphaned clip whose photo is gone. File > Move Live Photo Clips to
+  Recycle Bin removes every clip whose photo is still present, after confirmation.
 - "Show only flagged" hides files with no issue once an analysis has run.
 - Delete key (or File > Move to Recycle Bin) sends the selected image to the Recycle Bin, updates
   any duplicate/blur results (a group left with one member is dissolved, the best copy is re-picked)
@@ -64,6 +69,7 @@ dotnet run --project src/ImageProcessor -- "C:\Photos"
 - `src/ImageProcessor/Analysis/BlurDetector.cs` - per-file sharpness scores, `BlurReport` model
 - `src/ImageProcessor/Analysis/ScreenshotDetector.cs` - flatness/hard-edge/EXIF/dimension features and the screenshot rule
 - `src/ImageProcessor/Analysis/ReadabilityChecker.cs` - decode probe with failure reasons, `ReadabilityReport` model
+- `src/ImageProcessor/Analysis/LivePhotoDetector.cs` - Live Photo companion clip matching by name, duration and Takeout sidecars
 - `src/ImageProcessor/Imaging/ExifReader.cs` - minimal JPEG EXIF reader (make, model, software, exposure, date)
 - `src/ImageProcessor/Imaging/VideoDecoder.cs` - video metadata and single-frame extraction via Windows Media Foundation
 - `src/ImageProcessor/AppSettings.cs` - persisted settings (blur threshold)
