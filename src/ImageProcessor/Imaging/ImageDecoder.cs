@@ -47,7 +47,11 @@ public static class ImageDecoder
             return null;
         }
 
-        cancellationToken.ThrowIfCancellationRequested();
+        if (cancellationToken.IsCancellationRequested)
+        {
+            bitmap.Dispose();
+            cancellationToken.ThrowIfCancellationRequested();
+        }
 
         if (needsScaling && Math.Max(bitmap.Width, bitmap.Height) > maxDimension)
         {
@@ -64,7 +68,11 @@ public static class ImageDecoder
             bitmap = resized;
         }
 
-        cancellationToken.ThrowIfCancellationRequested();
+        if (cancellationToken.IsCancellationRequested)
+        {
+            bitmap.Dispose();
+            cancellationToken.ThrowIfCancellationRequested();
+        }
 
         return ApplyOrientation(bitmap, codec.EncodedOrigin);
     }

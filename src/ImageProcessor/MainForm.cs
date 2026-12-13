@@ -1298,7 +1298,19 @@ public partial class MainForm : Form
                 return;
             }
 
-            bitmap = await Task.Run(() => ImageDecoder.DecodeToBitmap(file.Path, PreviewMaxDimension, token), token);
+            // Cancellation is caught inside the worker: left to escape the delegate it is an
+            // exception the debugger reports as unhandled, stopping on every fast selection change.
+            bitmap = await Task.Run(() =>
+            {
+                try
+                {
+                    return ImageDecoder.DecodeToBitmap(file.Path, PreviewMaxDimension, token);
+                }
+                catch (OperationCanceledException)
+                {
+                    return null;
+                }
+            }, token);
 
             if (token.IsCancellationRequested)
             {
@@ -1308,7 +1320,17 @@ public partial class MainForm : Form
             if (bitmap is null)
             {
                 string reason = _readability?.Problems.GetValueOrDefault(file)
-                    ?? await Task.Run(() => ReadabilityChecker.ProbeImage(file.Path, token), token)
+                    ?? await Task.Run(() =>
+                    {
+                        try
+                        {
+                            return ReadabilityChecker.ProbeImage(file.Path, token);
+                        }
+                        catch (OperationCanceledException)
+                        {
+                            return null;
+                        }
+                    }, token)
                     ?? "unknown error";
                 statusLabel.Text = $"Cannot show {file.RelativePath}: {reason}";
                 return;
