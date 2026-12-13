@@ -22,7 +22,6 @@ partial class MainForm
         filesTabPage = new TabPage();
         screenshotsTabPage = new TabPage();
         screenshotListView = new ListView();
-        thumbnailImageList = new ImageList(components);
         menuStrip = new MenuStrip();
         fileMenuItem = new ToolStripMenuItem();
         openFolderMenuItem = new ToolStripMenuItem();
@@ -403,21 +402,18 @@ partial class MainForm
         screenshotsTabPage.Text = "Screenshots";
         screenshotsTabPage.UseVisualStyleBackColor = true;
         //
-        // thumbnailImageList
-        //
-        thumbnailImageList.ColorDepth = ColorDepth.Depth32Bit;
-        thumbnailImageList.ImageSize = new Size(256, 256);
-        //
         // screenshotListView
         //
+        // Tile view drawn by the form: unlike an ImageList, a tile has no 256 px size limit.
         screenshotListView.Dock = DockStyle.Fill;
         screenshotListView.HideSelection = false;
-        screenshotListView.LargeImageList = thumbnailImageList;
         screenshotListView.MultiSelect = true;
         screenshotListView.Name = "screenshotListView";
+        screenshotListView.OwnerDraw = true;
         screenshotListView.ShowItemToolTips = true;
         screenshotListView.UseCompatibleStateImageBehavior = false;
-        screenshotListView.View = View.LargeIcon;
+        screenshotListView.View = View.Tile;
+        screenshotListView.DrawItem += ScreenshotListView_DrawItem;
         screenshotListView.ItemActivate += ScreenshotListView_ItemActivate;
         screenshotListView.KeyDown += ScreenshotListView_KeyDown;
         screenshotListView.SelectedIndexChanged += ScreenshotListView_SelectedIndexChanged;
@@ -477,7 +473,6 @@ partial class MainForm
     private TabPage filesTabPage;
     private TabPage screenshotsTabPage;
     private ListView screenshotListView;
-    private ImageList thumbnailImageList;
     private MenuStrip menuStrip;
     private ToolStripMenuItem fileMenuItem;
     private ToolStripMenuItem openFolderMenuItem;

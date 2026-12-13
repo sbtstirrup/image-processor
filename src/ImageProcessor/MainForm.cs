@@ -44,8 +44,12 @@ public partial class MainForm : Form
     {
         _initialFolder = initialFolder;
         InitializeComponent();
-        // Created up front so thumbnails added later are copied in rather than held by reference.
-        _ = thumbnailImageList.Handle;
+        screenshotListView.TileSize = new Size(
+            ThumbnailWidth + 2 * ThumbnailPadding,
+            ThumbnailHeight + 2 * ThumbnailPadding + ThumbnailLabelHeight);
+        // Owner-drawn tiles flicker as the mouse moves unless the list is double-buffered.
+        typeof(Control).GetProperty("DoubleBuffered", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)
+            ?.SetValue(screenshotListView, true);
         UpdateCommandState();
     }
 
@@ -100,11 +104,16 @@ public partial class MainForm : Form
 
     // ---- Screenshots tab: every flagged screenshot as a large thumbnail, multi-selectable ----
 
-    /// <summary>Thumbnail edge in pixels; 256 is the most an ImageList allows.</summary>
-    private const int ThumbnailSize = 256;
+    /// <summary>The box a thumbnail is fitted into. Portrait, because most screenshots come from a phone.</summary>
+    private const int ThumbnailWidth = 300;
+    private const int ThumbnailHeight = 500;
+    private const int ThumbnailPadding = 8;
+    private const int ThumbnailLabelHeight = 22;
     private const int ThumbnailWorkers = 4;
 
     private readonly Dictionary<ImageFile, ListViewItem> _screenshotItems = [];
+    /// <summary>Thumbnails by file path, already at display size. Null marks a file that could not be decoded.</summary>
+    private readonly Dictionary<string, Bitmap?> _thumbnails = [];
     private readonly Queue<(ImageFile File, ListViewItem Item)> _thumbnailQueue = new();
     private CancellationTokenSource _thumbnailCts = new();
     private int _thumbnailWorkers;
@@ -133,7 +142,11 @@ public partial class MainForm : Form
         _thumbnailQueue.Clear();
         _screenshotItems.Clear();
         screenshotListView.Items.Clear();
-        thumbnailImageList.Images.Clear();
+        foreach (var thumbnail in _thumbnails.Values)
+        {
+            thumbnail?.Dispose();
+        }
+        _thumbnails.Clear();
     }
 
     /// <summary>Updates the tab caption, and its thumbnails too when the tab is showing (otherwise on next visit).</summary>
@@ -168,9 +181,12 @@ public partial class MainForm : Form
         screenshotListView.BeginUpdate();
         foreach (var (file, item) in _screenshotItems.Where(kv => !wantedSet.Contains(kv.Key)).ToList())
         {
-            // The thumbnail stays in the image list: removing it would renumber the others.
             item.Remove();
             _screenshotItems.Remove(file);
+            if (_thumbnails.Remove(file.Path, out var thumbnail))
+            {
+                thumbnail?.Dispose();
+            }
         }
 
         foreach (var file in wanted)
@@ -185,11 +201,7 @@ public partial class MainForm : Form
                 Tag = file,
                 ToolTipText = $"{file.RelativePath} ({FormatSize(file.Length)})",
             };
-            if (thumbnailImageList.Images.ContainsKey(file.Path))
-            {
-                item.ImageKey = file.Path;
-            }
-            else
+            if (!_thumbnails.ContainsKey(file.Path))
             {
                 _thumbnailQueue.Enqueue((file, item));
             }
@@ -219,11 +231,12 @@ public partial class MainForm : Form
                 }
 
                 string path = entry.File.Path;
-                using var decoded = await Task.Run(() =>
+                var thumbnail = await Task.Run(() =>
                 {
                     try
                     {
-                        return ImageDecoder.DecodeToBitmap(path, ThumbnailSize, token);
+                        var decoded = ImageDecoder.DecodeToBitmap(path, Math.Max(ThumbnailWidth, ThumbnailHeight), token);
+                        return decoded is null ? null : FitThumbnail(decoded);
                     }
                     catch (Exception)
                     {
@@ -231,21 +244,19 @@ public partial class MainForm : Form
                     }
                 });
 
-                if (token.IsCancellationRequested)
+                // Dropped if the folder changed, the file went, or another worker got there first.
+                if (token.IsCancellationRequested || entry.Item.ListView is null || _thumbnails.ContainsKey(path))
                 {
-                    return;
-                }
-                if (decoded is null || entry.Item.ListView is null)
-                {
+                    thumbnail?.Dispose();
+                    if (token.IsCancellationRequested)
+                    {
+                        return;
+                    }
                     continue;
                 }
 
-                if (!thumbnailImageList.Images.ContainsKey(path))
-                {
-                    using var thumbnail = Letterbox(decoded);
-                    thumbnailImageList.Images.Add(path, thumbnail);
-                }
-                entry.Item.ImageKey = path;
+                _thumbnails[path] = thumbnail;
+                screenshotListView.Invalidate(entry.Item.Bounds);
             }
         }
         catch (Exception)
@@ -258,18 +269,66 @@ public partial class MainForm : Form
         }
     }
 
-    /// <summary>Centres <paramref name="source"/> on a transparent square, keeping its shape.</summary>
-    private static Bitmap Letterbox(Bitmap source)
+    /// <summary>
+    /// Shrinks <paramref name="source"/> to fit the thumbnail box, keeping its shape, so drawing
+    /// a tile is a plain copy. Takes ownership of <paramref name="source"/>.
+    /// </summary>
+    private static Bitmap FitThumbnail(Bitmap source)
     {
-        var canvas = new Bitmap(ThumbnailSize, ThumbnailSize, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
-        using var graphics = Graphics.FromImage(canvas);
-        graphics.Clear(Color.Transparent);
-        graphics.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
-        double scale = Math.Min(1.0, Math.Min((double)ThumbnailSize / source.Width, (double)ThumbnailSize / source.Height));
+        double scale = Math.Min((double)ThumbnailWidth / source.Width, (double)ThumbnailHeight / source.Height);
+        if (scale >= 1.0)
+        {
+            return source;
+        }
+
         int width = Math.Max(1, (int)Math.Round(source.Width * scale));
         int height = Math.Max(1, (int)Math.Round(source.Height * scale));
-        graphics.DrawImage(source, (ThumbnailSize - width) / 2, (ThumbnailSize - height) / 2, width, height);
-        return canvas;
+        var fitted = new Bitmap(width, height, System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
+        using (var graphics = Graphics.FromImage(fitted))
+        {
+            graphics.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
+            graphics.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.HighQuality;
+            graphics.DrawImage(source, 0, 0, width, height);
+        }
+        source.Dispose();
+        return fitted;
+    }
+
+    private void ScreenshotListView_DrawItem(object? sender, DrawListViewItemEventArgs e)
+    {
+        var file = (ImageFile)e.Item.Tag!;
+        var bounds = e.Bounds;
+        bool selected = e.Item.Selected;
+
+        using (var back = new SolidBrush(selected ? SystemColors.Highlight : screenshotListView.BackColor))
+        {
+            e.Graphics.FillRectangle(back, bounds);
+        }
+
+        var imageArea = new Rectangle(bounds.X + ThumbnailPadding, bounds.Y + ThumbnailPadding, ThumbnailWidth, ThumbnailHeight);
+        const TextFormatFlags centred = TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter
+            | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine;
+        if (_thumbnails.TryGetValue(file.Path, out var thumbnail) && thumbnail is not null)
+        {
+            e.Graphics.DrawImageUnscaled(thumbnail,
+                imageArea.X + (ThumbnailWidth - thumbnail.Width) / 2,
+                imageArea.Y + (ThumbnailHeight - thumbnail.Height) / 2);
+        }
+        else
+        {
+            string placeholder = _thumbnails.ContainsKey(file.Path) ? "No preview" : "Loading...";
+            TextRenderer.DrawText(e.Graphics, placeholder, screenshotListView.Font, imageArea,
+                selected ? SystemColors.HighlightText : SystemColors.GrayText, centred);
+        }
+
+        var labelArea = new Rectangle(imageArea.X, imageArea.Bottom + 2, ThumbnailWidth, ThumbnailLabelHeight);
+        TextRenderer.DrawText(e.Graphics, e.Item.Text, screenshotListView.Font, labelArea,
+            selected ? SystemColors.HighlightText : screenshotListView.ForeColor, centred);
+
+        if (e.Item.Focused && screenshotListView.Focused)
+        {
+            ControlPaint.DrawFocusRectangle(e.Graphics, Rectangle.Inflate(bounds, -2, -2));
+        }
     }
 
     private void ScreenshotListView_SelectedIndexChanged(object? sender, EventArgs e)
