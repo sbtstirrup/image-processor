@@ -138,6 +138,22 @@ public partial class MainForm : Form
                 ? $"{Path.GetFileName(file.Path)}  (sharpness {sharpness:0})"
                 : Path.GetFileName(file.Path));
 
+        // One section per duplicate group, best copy first and marked. The label leads with how
+        // the file relates to the best copy and gives the relative path, since copies often
+        // share a file name across folders.
+        AddGalleryTab(duplicatesTabPage, "Duplicates", "duplicate", new Size(400, 400),
+            () => _duplicates?.Groups.SelectMany(g => g.Files).ToList(),
+            file => _duplicates?.Matches.TryGetValue(file, out var match) == true
+                ? $"{(match.IsBest ? "Best" : match.Describe())}: {file.RelativePath}"
+                : file.RelativePath,
+            group: file =>
+            {
+                var g = _duplicates!.Matches[file].Group;
+                string kind = g.Kind == DuplicateKind.Exact ? "exact copies" : "similar images";
+                return ($"{g.Id}", $"Duplicate group {g.Id}: {g.Files.Count} {kind}");
+            },
+            highlight: file => _duplicates?.Matches.TryGetValue(file, out var match) == true && match.IsBest);
+
         // One section per group, sharpest first and marked, so a burst can be compared side by side.
         AddGalleryTab(similarShotsTabPage, "Similar Shots", "similar shot", new Size(400, 400),
             () => _similarShots?.Groups.SelectMany(g => g.Files).ToList(),

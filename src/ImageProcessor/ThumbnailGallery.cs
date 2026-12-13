@@ -192,18 +192,36 @@ public sealed class ThumbnailGallery : ListView
                 }
 
                 string path = entry.File.Path;
-                var thumbnail = await Task.Run(() =>
+                int longest = Math.Max(box.Width, box.Height);
+                Bitmap? thumbnail;
+                if (entry.File.IsVideo)
                 {
+                    // Videos show their middle frame, as the preview does.
                     try
                     {
-                        var decoded = ImageDecoder.DecodeToBitmap(path, Math.Max(box.Width, box.Height), token);
-                        return decoded is null ? null : Fit(decoded, box);
+                        using var video = await VideoDecoder.GetFrameAsync(path, 0.5, longest, token);
+                        thumbnail = video is null ? null : Fit(ImageDecoder.ToBitmap(video.Frame), box);
                     }
                     catch (Exception)
                     {
-                        return null;
+                        thumbnail = null;
                     }
-                });
+                }
+                else
+                {
+                    thumbnail = await Task.Run(() =>
+                    {
+                        try
+                        {
+                            var decoded = ImageDecoder.DecodeToBitmap(path, longest, token);
+                            return decoded is null ? null : Fit(decoded, box);
+                        }
+                        catch (Exception)
+                        {
+                            return null;
+                        }
+                    });
+                }
 
                 // Dropped if the folder changed, the file went, or another worker got there first.
                 if (token.IsCancellationRequested || entry.Item.ListView is null || _thumbnails.ContainsKey(path))

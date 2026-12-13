@@ -56,6 +56,10 @@ A Windows Forms (.NET 10, Windows 10 SDK 19041 or later) desktop app for tidying
 - Blurry tab: the same thumbnail view for every image below the blur threshold, in a 400 x 400 px
   box, blurriest first, with the sharpness score under each. It follows the threshold, so
   changing it under Analyse > Blur Threshold adds or removes thumbnails.
+- Duplicates tab: the same thumbnail view with one section per duplicate group. The best copy
+  comes first with a green frame; each label says how the file relates to it (exact duplicate,
+  similar, mirrored) and gives its relative path. Duplicate videos show their middle frame. F10,
+  F12 and Shift+Delete work on the selected thumbnail's group.
 - Similar Shots tab: the same thumbnail view with one section per similar-shot group, so a burst
   can be compared side by side. The sharpest of each group comes first with a green frame. With
   one thumbnail selected, F10 keeps only that one of its group, F12 keeps the whole group and
