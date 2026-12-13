@@ -49,10 +49,15 @@ A Windows Forms (.NET 10, Windows 10 SDK 19041 or later) desktop app for tidying
   amber. In a Google Takeout export (recognised by its JSON sidecars) a short clip with no sidecar
   of its own is flagged as an orphaned clip whose photo is gone. File > Move Live Photo Clips to
   Recycle Bin removes every clip whose photo is still present, after confirmation.
+- Screenshots tab: every file flagged as a screenshot shown as a 256 px thumbnail, loaded in the
+  background the first time the tab is opened. Select several with Ctrl or Shift click (Ctrl+A
+  for all) and press Delete to move them to the Recycle Bin; one file goes straight away, several
+  ask first. Double-click a thumbnail to open it in the Files tab at full size.
 - "Show only flagged" hides files with no issue once an analysis has run.
 - Bulk removal from the File menu, each after a confirmation showing count and size: Move Duplicate
   Copies (every non-best member of every group), Move Live Photo Clips (clips whose photo is still
-  present), Move Orphaned Live Photo Clips. Right-click a file in a duplicate or similar-shot
+  present), Move Orphaned Live Photo Clips, Move HEIC Files (every `.heic` file listed, whether
+  or not a JPEG of the same shot exists). Right-click a file in a duplicate or similar-shot
   group for "Keep this, move the others", which overrides the automatic choice. F10 (or File >
   Keep This, Move Rest of Group to Recycle Bin) does the same from the keyboard: it asks first
   (Enter confirms) and then selects the next file in the list.

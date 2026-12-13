@@ -17,6 +17,12 @@ partial class MainForm
 
     private void InitializeComponent()
     {
+        components = new System.ComponentModel.Container();
+        viewTabControl = new TabControl();
+        filesTabPage = new TabPage();
+        screenshotsTabPage = new TabPage();
+        screenshotListView = new ListView();
+        thumbnailImageList = new ImageList(components);
         menuStrip = new MenuStrip();
         fileMenuItem = new ToolStripMenuItem();
         openFolderMenuItem = new ToolStripMenuItem();
@@ -29,6 +35,7 @@ partial class MainForm
         deleteLivePhotoClipsMenuItem = new ToolStripMenuItem();
         deleteOrphanClipsMenuItem = new ToolStripMenuItem();
         deleteDuplicateCopiesMenuItem = new ToolStripMenuItem();
+        deleteHeicMenuItem = new ToolStripMenuItem();
         moveSeparator = new ToolStripSeparator();
         moveToUploadMenuItem = new ToolStripMenuItem();
         fileSeparator = new ToolStripSeparator();
@@ -81,7 +88,7 @@ partial class MainForm
         //
         // fileMenuItem
         //
-        fileMenuItem.DropDownItems.AddRange(new ToolStripItem[] { openFolderMenuItem, deleteMenuItem, keepThisFileMenuItem, keepGroupMenuItem, deleteGroupMenuItem, deleteDuplicateCopiesMenuItem, deleteLivePhotoClipsMenuItem, deleteOrphanClipsMenuItem, moveSeparator, moveToUploadMenuItem, fileSeparator, exitMenuItem });
+        fileMenuItem.DropDownItems.AddRange(new ToolStripItem[] { openFolderMenuItem, deleteMenuItem, keepThisFileMenuItem, keepGroupMenuItem, deleteGroupMenuItem, deleteDuplicateCopiesMenuItem, deleteLivePhotoClipsMenuItem, deleteOrphanClipsMenuItem, deleteHeicMenuItem, moveSeparator, moveToUploadMenuItem, fileSeparator, exitMenuItem });
         fileMenuItem.Name = "fileMenuItem";
         fileMenuItem.Text = "&File";
         //
@@ -144,6 +151,12 @@ partial class MainForm
         deleteDuplicateCopiesMenuItem.Name = "deleteDuplicateCopiesMenuItem";
         deleteDuplicateCopiesMenuItem.Text = "Move &Duplicate Copies to Recycle Bin...";
         deleteDuplicateCopiesMenuItem.Click += DeleteDuplicateCopiesMenuItem_Click;
+        //
+        // deleteHeicMenuItem
+        //
+        deleteHeicMenuItem.Name = "deleteHeicMenuItem";
+        deleteHeicMenuItem.Text = "Move &HEIC Files to Recycle Bin...";
+        deleteHeicMenuItem.Click += DeleteHeicMenuItem_Click;
         //
         // moveSeparator
         //
@@ -368,6 +381,47 @@ partial class MainForm
         previewPictureBox.SizeMode = PictureBoxSizeMode.Zoom;
         previewPictureBox.TabStop = false;
         //
+        // viewTabControl
+        //
+        viewTabControl.Controls.Add(filesTabPage);
+        viewTabControl.Controls.Add(screenshotsTabPage);
+        viewTabControl.Dock = DockStyle.Fill;
+        viewTabControl.Name = "viewTabControl";
+        viewTabControl.SelectedIndexChanged += ViewTabControl_SelectedIndexChanged;
+        //
+        // filesTabPage
+        //
+        filesTabPage.Controls.Add(splitContainer);
+        filesTabPage.Name = "filesTabPage";
+        filesTabPage.Text = "Files";
+        filesTabPage.UseVisualStyleBackColor = true;
+        //
+        // screenshotsTabPage
+        //
+        screenshotsTabPage.Controls.Add(screenshotListView);
+        screenshotsTabPage.Name = "screenshotsTabPage";
+        screenshotsTabPage.Text = "Screenshots";
+        screenshotsTabPage.UseVisualStyleBackColor = true;
+        //
+        // thumbnailImageList
+        //
+        thumbnailImageList.ColorDepth = ColorDepth.Depth32Bit;
+        thumbnailImageList.ImageSize = new Size(256, 256);
+        //
+        // screenshotListView
+        //
+        screenshotListView.Dock = DockStyle.Fill;
+        screenshotListView.HideSelection = false;
+        screenshotListView.LargeImageList = thumbnailImageList;
+        screenshotListView.MultiSelect = true;
+        screenshotListView.Name = "screenshotListView";
+        screenshotListView.ShowItemToolTips = true;
+        screenshotListView.UseCompatibleStateImageBehavior = false;
+        screenshotListView.View = View.LargeIcon;
+        screenshotListView.ItemActivate += ScreenshotListView_ItemActivate;
+        screenshotListView.KeyDown += ScreenshotListView_KeyDown;
+        screenshotListView.SelectedIndexChanged += ScreenshotListView_SelectedIndexChanged;
+        //
         // statusStrip
         //
         statusStrip.Items.AddRange(new ToolStripItem[] { statusLabel, progressBar });
@@ -392,7 +446,7 @@ partial class MainForm
         AutoScaleDimensions = new SizeF(7F, 15F);
         AutoScaleMode = AutoScaleMode.Font;
         ClientSize = new Size(1000, 650);
-        Controls.Add(splitContainer);
+        Controls.Add(viewTabControl);
         Controls.Add(topPanel);
         Controls.Add(statusStrip);
         Controls.Add(menuStrip);
@@ -419,6 +473,11 @@ partial class MainForm
 
     #endregion
 
+    private TabControl viewTabControl;
+    private TabPage filesTabPage;
+    private TabPage screenshotsTabPage;
+    private ListView screenshotListView;
+    private ImageList thumbnailImageList;
     private MenuStrip menuStrip;
     private ToolStripMenuItem fileMenuItem;
     private ToolStripMenuItem openFolderMenuItem;
@@ -431,6 +490,7 @@ partial class MainForm
     private ToolStripMenuItem deleteLivePhotoClipsMenuItem;
     private ToolStripMenuItem deleteOrphanClipsMenuItem;
     private ToolStripMenuItem deleteDuplicateCopiesMenuItem;
+    private ToolStripMenuItem deleteHeicMenuItem;
     private ToolStripSeparator moveSeparator;
     private ToolStripMenuItem moveToUploadMenuItem;
     private ToolStripSeparator fileSeparator;

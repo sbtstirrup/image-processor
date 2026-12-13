@@ -44,6 +44,8 @@ public partial class MainForm : Form
     {
         _initialFolder = initialFolder;
         InitializeComponent();
+        // Created up front so thumbnails added later are copied in rather than held by reference.
+        _ = thumbnailImageList.Handle;
         UpdateCommandState();
     }
 
@@ -84,7 +86,309 @@ public partial class MainForm : Form
 
     private void CancelButton_Click(object? sender, EventArgs e) => _operationCts?.Cancel();
 
-    private void DeleteMenuItem_Click(object? sender, EventArgs e) => DeleteSelected();
+    private async void DeleteMenuItem_Click(object? sender, EventArgs e)
+    {
+        if (OnScreenshotsTab)
+        {
+            await DeleteSelectedScreenshotsAsync();
+        }
+        else
+        {
+            DeleteSelected();
+        }
+    }
+
+    // ---- Screenshots tab: every flagged screenshot as a large thumbnail, multi-selectable ----
+
+    /// <summary>Thumbnail edge in pixels; 256 is the most an ImageList allows.</summary>
+    private const int ThumbnailSize = 256;
+    private const int ThumbnailWorkers = 4;
+
+    private readonly Dictionary<ImageFile, ListViewItem> _screenshotItems = [];
+    private readonly Queue<(ImageFile File, ListViewItem Item)> _thumbnailQueue = new();
+    private CancellationTokenSource _thumbnailCts = new();
+    private int _thumbnailWorkers;
+    private bool _screenshotTabStale;
+
+    private bool OnScreenshotsTab => viewTabControl.SelectedTab == screenshotsTabPage;
+
+    private void ViewTabControl_SelectedIndexChanged(object? sender, EventArgs e)
+    {
+        if (OnScreenshotsTab)
+        {
+            if (_screenshotTabStale)
+            {
+                SyncScreenshotTab();
+            }
+            DescribeScreenshotSelection();
+        }
+        UpdateCommandState();
+    }
+
+    /// <summary>Forgets every thumbnail; used when a different folder is loaded.</summary>
+    private void ResetScreenshotTab()
+    {
+        _thumbnailCts.Cancel();
+        _thumbnailCts = new CancellationTokenSource();
+        _thumbnailQueue.Clear();
+        _screenshotItems.Clear();
+        screenshotListView.Items.Clear();
+        thumbnailImageList.Images.Clear();
+    }
+
+    /// <summary>Updates the tab caption, and its thumbnails too when the tab is showing (otherwise on next visit).</summary>
+    private void UpdateScreenshotTab()
+    {
+        var screenshots = _screenshots;
+        screenshotsTabPage.Text = screenshots is null
+            ? "Screenshots"
+            : $"Screenshots ({_files.Count(f => screenshots.IsScreenshot(f)):N0})";
+
+        if (OnScreenshotsTab)
+        {
+            SyncScreenshotTab();
+        }
+        else
+        {
+            _screenshotTabStale = true;
+        }
+    }
+
+    /// <summary>
+    /// Brings the thumbnail list in line with the current screenshot results: drops files that
+    /// are gone or no longer flagged, appends new ones and queues their thumbnails.
+    /// </summary>
+    private void SyncScreenshotTab()
+    {
+        _screenshotTabStale = false;
+        var screenshots = _screenshots;
+        var wanted = screenshots is null ? [] : _files.Where(f => screenshots.IsScreenshot(f)).ToList();
+        var wantedSet = wanted.ToHashSet();
+
+        screenshotListView.BeginUpdate();
+        foreach (var (file, item) in _screenshotItems.Where(kv => !wantedSet.Contains(kv.Key)).ToList())
+        {
+            // The thumbnail stays in the image list: removing it would renumber the others.
+            item.Remove();
+            _screenshotItems.Remove(file);
+        }
+
+        foreach (var file in wanted)
+        {
+            if (_screenshotItems.ContainsKey(file))
+            {
+                continue;
+            }
+
+            var item = new ListViewItem(Path.GetFileName(file.Path))
+            {
+                Tag = file,
+                ToolTipText = $"{file.RelativePath} ({FormatSize(file.Length)})",
+            };
+            if (thumbnailImageList.Images.ContainsKey(file.Path))
+            {
+                item.ImageKey = file.Path;
+            }
+            else
+            {
+                _thumbnailQueue.Enqueue((file, item));
+            }
+            _screenshotItems.Add(file, item);
+            screenshotListView.Items.Add(item);
+        }
+        screenshotListView.EndUpdate();
+
+        for (int i = _thumbnailWorkers; i < ThumbnailWorkers && i < _thumbnailQueue.Count; i++)
+        {
+            RunThumbnailWorker();
+        }
+    }
+
+    /// <summary>Decodes queued thumbnails off the UI thread, one at a time per worker, until the queue is empty.</summary>
+    private async void RunThumbnailWorker()
+    {
+        var token = _thumbnailCts.Token;
+        _thumbnailWorkers++;
+        try
+        {
+            while (!token.IsCancellationRequested && _thumbnailQueue.TryDequeue(out var entry))
+            {
+                if (entry.Item.ListView is null)
+                {
+                    continue; // removed before its turn came
+                }
+
+                string path = entry.File.Path;
+                using var decoded = await Task.Run(() =>
+                {
+                    try
+                    {
+                        return ImageDecoder.DecodeToBitmap(path, ThumbnailSize, token);
+                    }
+                    catch (Exception)
+                    {
+                        return null;
+                    }
+                });
+
+                if (token.IsCancellationRequested)
+                {
+                    return;
+                }
+                if (decoded is null || entry.Item.ListView is null)
+                {
+                    continue;
+                }
+
+                if (!thumbnailImageList.Images.ContainsKey(path))
+                {
+                    using var thumbnail = Letterbox(decoded);
+                    thumbnailImageList.Images.Add(path, thumbnail);
+                }
+                entry.Item.ImageKey = path;
+            }
+        }
+        catch (Exception)
+        {
+            // A thumbnail that cannot be made just stays blank.
+        }
+        finally
+        {
+            _thumbnailWorkers--;
+        }
+    }
+
+    /// <summary>Centres <paramref name="source"/> on a transparent square, keeping its shape.</summary>
+    private static Bitmap Letterbox(Bitmap source)
+    {
+        var canvas = new Bitmap(ThumbnailSize, ThumbnailSize, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+        using var graphics = Graphics.FromImage(canvas);
+        graphics.Clear(Color.Transparent);
+        graphics.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
+        double scale = Math.Min(1.0, Math.Min((double)ThumbnailSize / source.Width, (double)ThumbnailSize / source.Height));
+        int width = Math.Max(1, (int)Math.Round(source.Width * scale));
+        int height = Math.Max(1, (int)Math.Round(source.Height * scale));
+        graphics.DrawImage(source, (ThumbnailSize - width) / 2, (ThumbnailSize - height) / 2, width, height);
+        return canvas;
+    }
+
+    private void ScreenshotListView_SelectedIndexChanged(object? sender, EventArgs e)
+    {
+        UpdateCommandState();
+        DescribeScreenshotSelection();
+    }
+
+    private void DescribeScreenshotSelection()
+    {
+        if (IsBusy || _runningAll)
+        {
+            return; // the status line is showing progress
+        }
+
+        int selected = screenshotListView.SelectedItems.Count;
+        if (selected > 0)
+        {
+            long bytes = screenshotListView.SelectedItems.Cast<ListViewItem>().Sum(i => ((ImageFile)i.Tag!).Length);
+            statusLabel.Text = $"{selected:N0} screenshot(s) selected ({FormatSize(bytes)}). Press Delete to move them to the Recycle Bin.";
+        }
+        else if (_screenshots is null)
+        {
+            statusLabel.Text = "Screenshots appear here once the screenshot analysis has run.";
+        }
+        else
+        {
+            statusLabel.Text = $"{screenshotListView.Items.Count:N0} screenshot(s). Select with Ctrl or Shift click (Ctrl+A for all) and press Delete; double-click one to open it in the Files tab.";
+        }
+    }
+
+    private void ScreenshotListView_KeyDown(object? sender, KeyEventArgs e)
+    {
+        if (e.KeyData == (Keys.Control | Keys.A))
+        {
+            screenshotListView.BeginUpdate();
+            foreach (ListViewItem item in screenshotListView.Items)
+            {
+                item.Selected = true;
+            }
+            screenshotListView.EndUpdate();
+            e.Handled = true;
+            e.SuppressKeyPress = true;
+        }
+    }
+
+    /// <summary>Opens the double-clicked screenshot in the Files tab, where it is previewed at full size.</summary>
+    private void ScreenshotListView_ItemActivate(object? sender, EventArgs e)
+    {
+        if (screenshotListView.SelectedItems.Count == 0)
+        {
+            return;
+        }
+
+        var file = (ImageFile)screenshotListView.SelectedItems[0].Tag!;
+        var target = imageListView.Items.Cast<ListViewItem>().FirstOrDefault(i => ReferenceEquals(i.Tag, file));
+        if (target is null)
+        {
+            return;
+        }
+
+        viewTabControl.SelectedTab = filesTabPage;
+        target.Selected = true;
+        target.Focused = true;
+        target.EnsureVisible();
+        imageListView.Focus();
+    }
+
+    /// <summary>
+    /// Moves the selected thumbnails' files to the Recycle Bin. One file goes straight away,
+    /// like Delete in the Files tab; several ask first.
+    /// </summary>
+    private async Task DeleteSelectedScreenshotsAsync()
+    {
+        if (IsBusy || _runningAll || screenshotListView.SelectedItems.Count == 0)
+        {
+            return;
+        }
+
+        var files = screenshotListView.SelectedItems.Cast<ListViewItem>().Select(i => (ImageFile)i.Tag!).ToList();
+        int index = screenshotListView.SelectedIndices.Cast<int>().Min();
+
+        if (files.Count == 1)
+        {
+            var file = files[0];
+            try
+            {
+                RecycleFile(file.Path);
+            }
+            catch (Exception ex)
+            {
+                statusLabel.Text = $"Could not delete {file.RelativePath}: {ex.Message}";
+                return;
+            }
+
+            _files.Remove(file);
+            RemoveFromReports(file);
+            RefreshList();
+            statusLabel.Text = $"Moved {file.RelativePath} to the Recycle Bin. {screenshotListView.Items.Count:N0} screenshot(s) remaining.";
+        }
+        else if (!await RemoveFilesAsync(files, "selected screenshots",
+            "Only the screenshots you selected are moved.", defaultOk: true))
+        {
+            return;
+        }
+
+        if (screenshotListView.Items.Count > 0)
+        {
+            // Selecting the next thumbnail rewrites the status line; keep the result message instead.
+            string result = statusLabel.Text ?? "";
+            var next = screenshotListView.Items[Math.Min(index, screenshotListView.Items.Count - 1)];
+            next.Selected = true;
+            next.Focused = true;
+            next.EnsureVisible();
+            screenshotListView.Focus();
+            statusLabel.Text = result;
+        }
+        UpdateCommandState();
+    }
 
     /// <summary>Sends the selected image to the Recycle Bin and selects the next one.</summary>
     private void DeleteSelected()
@@ -140,6 +444,8 @@ public partial class MainForm : Form
         folderTextBox.Text = folder;
         _files.Clear();
         _duplicates = null;
+        _similarShots = null;
+        ResetScreenshotTab();
         _blur = null;
         _screenshots = null;
         _readability = null;
@@ -504,6 +810,15 @@ public partial class MainForm : Form
         var copies = _duplicates?.Matches.Where(kv => !kv.Value.IsBest).Select(kv => kv.Key).ToList() ?? [];
         await RemoveFilesAsync(copies, "duplicate copies",
             "The best copy of every group (highlighted in green) is kept. Every other member of every group is moved.");
+    }
+
+    private static bool IsHeic(ImageFile file) =>
+        Path.GetExtension(file.Path).Equals(".heic", StringComparison.OrdinalIgnoreCase);
+
+    private async void DeleteHeicMenuItem_Click(object? sender, EventArgs e)
+    {
+        await RemoveFilesAsync(_files.Where(IsHeic).ToList(), "HEIC files",
+            "Every .heic file in the scanned folder and its subfolders is moved, whether or not it has a JPEG counterpart.");
     }
 
     private async void KeepThisMenuItem_Click(object? sender, EventArgs e)
@@ -1123,6 +1438,7 @@ public partial class MainForm : Form
 
         onlyFlaggedCheckBox.Visible = hasResults;
         ClearPreview();
+        UpdateScreenshotTab();
     }
 
     private static double? SharpnessOf(BlurReport? blur, ImageFile file) =>
@@ -1246,9 +1562,13 @@ public partial class MainForm : Form
         deleteLivePhotoClipsMenuItem.Enabled = !busy && _livePhotos?.ClipsWithPhoto.Any() == true;
         deleteOrphanClipsMenuItem.Enabled = !busy && _livePhotos?.Clips.Any(kv => !kv.Value.PhotoPresent) == true;
         deleteDuplicateCopiesMenuItem.Enabled = !busy && _duplicates?.Groups.Count > 0;
+        deleteHeicMenuItem.Enabled = !busy && _files.Any(IsHeic);
         moveToUploadMenuItem.Enabled = !busy && _files.Count > 0;
-        deleteMenuItem.Enabled = !busy && imageListView.SelectedItems.Count > 0;
-        bool inGroup = imageListView.SelectedItems.Count > 0
+        // Delete follows the visible tab; the group commands only make sense in the Files tab.
+        bool screenshotsTab = OnScreenshotsTab;
+        deleteMenuItem.Enabled = !busy
+            && (screenshotsTab ? screenshotListView.SelectedItems.Count > 0 : imageListView.SelectedItems.Count > 0);
+        bool inGroup = !screenshotsTab && imageListView.SelectedItems.Count > 0
             && GroupOf((ImageFile)imageListView.SelectedItems[0].Tag!) is not null;
         deleteGroupMenuItem.Enabled = !busy && inGroup;
         keepThisFileMenuItem.Enabled = !busy && inGroup;
@@ -1373,6 +1693,7 @@ public partial class MainForm : Form
     {
         _operationCts?.Cancel();
         _previewCts?.Cancel();
+        _thumbnailCts.Cancel();
         base.OnFormClosing(e);
     }
 
