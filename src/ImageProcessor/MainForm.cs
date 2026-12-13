@@ -110,6 +110,10 @@ public partial class MainForm : Form
         /// <summary>The files to show, in display order, or null while the analysis has not run.</summary>
         public required Func<List<ImageFile>?> Wanted { get; init; }
         public required Func<ImageFile, string> Label { get; init; }
+        /// <summary>Optional: the group a file is shown under, as a stable key and a header.</summary>
+        public Func<ImageFile, (string Key, string Header)>? Group { get; init; }
+        /// <summary>Optional: files to mark as the pick of their group.</summary>
+        public Func<ImageFile, bool>? Highlight { get; init; }
         /// <summary>True when the results changed while the tab was hidden.</summary>
         public bool Stale { get; set; }
     }
@@ -133,9 +137,23 @@ public partial class MainForm : Form
             file => _blur?.Sharpness.TryGetValue(file, out var sharpness) == true
                 ? $"{Path.GetFileName(file.Path)}  (sharpness {sharpness:0})"
                 : Path.GetFileName(file.Path));
+
+        // One section per group, sharpest first and marked, so a burst can be compared side by side.
+        AddGalleryTab(similarShotsTabPage, "Similar Shots", "similar shot", new Size(400, 400),
+            () => _similarShots?.Groups.SelectMany(g => g.Files).ToList(),
+            file => _similarShots?.Matches.TryGetValue(file, out var match) == true
+                ? $"{Path.GetFileName(file.Path)}  ({(match.IsSharpest ? "sharpest, " : "sharpness ")}{match.Sharpness:0})"
+                : Path.GetFileName(file.Path),
+            group: file =>
+            {
+                var g = _similarShots!.Matches[file].Group;
+                return ($"{g.Id}", $"Similar shots {g.Id}: {g.Files.Count} taken within {g.Span.TotalSeconds:0.#} s");
+            },
+            highlight: file => _similarShots?.Matches.TryGetValue(file, out var match) == true && match.IsSharpest);
     }
 
-    private void AddGalleryTab(TabPage page, string title, string noun, Size box, Func<List<ImageFile>?> wanted, Func<ImageFile, string> label)
+    private void AddGalleryTab(TabPage page, string title, string noun, Size box, Func<List<ImageFile>?> wanted, Func<ImageFile, string> label,
+        Func<ImageFile, (string Key, string Header)>? group = null, Func<ImageFile, bool>? highlight = null)
     {
         var tab = new GalleryTab
         {
@@ -145,6 +163,8 @@ public partial class MainForm : Form
             Noun = noun,
             Wanted = wanted,
             Label = label,
+            Group = group,
+            Highlight = highlight,
         };
         tab.Gallery.SelectedIndexChanged += (_, _) =>
         {
@@ -201,7 +221,7 @@ public partial class MainForm : Form
     private void SyncGalleryTab(GalleryTab tab, List<ImageFile>? wanted)
     {
         tab.Stale = false;
-        tab.Gallery.Sync(wanted ?? [], tab.Label, file => $"{file.RelativePath} ({FormatSize(file.Length)})");
+        tab.Gallery.Sync(wanted ?? [], tab.Label, file => $"{file.RelativePath} ({FormatSize(file.Length)})", tab.Group, tab.Highlight);
     }
 
     private void DescribeGallerySelection(GalleryTab tab)
@@ -214,7 +234,10 @@ public partial class MainForm : Form
         var selected = tab.Gallery.SelectedFiles;
         if (selected.Count > 0)
         {
-            statusLabel.Text = $"{selected.Count:N0} {tab.Noun}(s) selected ({FormatSize(selected.Sum(f => f.Length))}). Press Delete to move them to the Recycle Bin.";
+            statusLabel.Text = $"{selected.Count:N0} {tab.Noun}(s) selected ({FormatSize(selected.Sum(f => f.Length))}). Press Delete to move them to the Recycle Bin."
+                + (tab.Group is not null && selected.Count == 1
+                    ? " F10 keeps only this one of its group, F12 keeps the whole group, Shift+Delete removes the whole group."
+                    : "");
         }
         else if (tab.Wanted() is null)
         {
@@ -726,12 +749,11 @@ public partial class MainForm : Form
 
     private async void KeepThisMenuItem_Click(object? sender, EventArgs e)
     {
-        if (IsBusy || _runningAll || imageListView.SelectedItems.Count == 0)
+        if (IsBusy || _runningAll || CommandFile is not { } keeper)
         {
             return;
         }
 
-        var keeper = (ImageFile)imageListView.SelectedItems[0].Tag!;
         if (OthersInGroup(keeper) is not { } others)
         {
             statusLabel.Text = $"{keeper.RelativePath} is not in a duplicate or similar-shot group.";
@@ -751,18 +773,38 @@ public partial class MainForm : Form
         }
     }
 
-    /// <summary>The lowest list position occupied by any of <paramref name="files"/>.</summary>
+    /// <summary>
+    /// The file the group commands act on: the selected row in the Files tab, or the selected
+    /// thumbnail in a thumbnail tab when exactly one is selected.
+    /// </summary>
+    private ImageFile? CommandFile =>
+        ActiveGalleryTab is { } tab
+            ? (tab.Gallery.SelectedFiles is [var only] ? only : null)
+            : imageListView.SelectedItems.Count > 0 ? (ImageFile)imageListView.SelectedItems[0].Tag! : null;
+
+    /// <summary>The lowest position occupied by any of <paramref name="files"/> in whichever view is showing.</summary>
     private int FirstIndexOf(IEnumerable<ImageFile> files)
     {
         var members = files.ToHashSet();
-        return imageListView.Items.Cast<ListViewItem>()
+        ListView view = ActiveGalleryTab is { } tab ? tab.Gallery : imageListView;
+        return view.Items.Cast<ListViewItem>()
             .Where(i => members.Contains((ImageFile)i.Tag!))
-            .Min(i => i.Index);
+            .Select(i => i.Index)
+            .DefaultIfEmpty(0)
+            .Min();
     }
 
-    /// <summary>Selects the row at <paramref name="index"/> (or the last row) and gives the list the focus.</summary>
+    /// <summary>Selects the item at <paramref name="index"/> (or the last one) in whichever view is showing and gives it the focus.</summary>
     private void SelectAt(int index)
     {
+        if (ActiveGalleryTab is { } tab)
+        {
+            // Selecting a thumbnail rewrites the status line; keep the message already there.
+            string status = statusLabel.Text ?? "";
+            tab.Gallery.SelectAt(index);
+            statusLabel.Text = status;
+            return;
+        }
         if (imageListView.Items.Count == 0)
         {
             return;
@@ -780,12 +822,11 @@ public partial class MainForm : Form
     /// </summary>
     private async void DeleteGroupMenuItem_Click(object? sender, EventArgs e)
     {
-        if (IsBusy || _runningAll || imageListView.SelectedItems.Count == 0)
+        if (IsBusy || _runningAll || CommandFile is not { } selected)
         {
             return;
         }
 
-        var selected = (ImageFile)imageListView.SelectedItems[0].Tag!;
         if (GroupOf(selected) is not { } group)
         {
             statusLabel.Text = $"{selected.RelativePath} is not in a duplicate or similar-shot group.";
@@ -811,12 +852,11 @@ public partial class MainForm : Form
     /// </summary>
     private void KeepGroupMenuItem_Click(object? sender, EventArgs e)
     {
-        if (IsBusy || _runningAll || imageListView.SelectedItems.Count == 0)
+        if (IsBusy || _runningAll || CommandFile is not { } selected)
         {
             return;
         }
 
-        var selected = (ImageFile)imageListView.SelectedItems[0].Tag!;
         if (GroupOf(selected) is not { } group)
         {
             statusLabel.Text = $"{selected.RelativePath} is not in a duplicate or similar-shot group.";
@@ -839,9 +879,9 @@ public partial class MainForm : Form
 
         _previewCts?.Cancel();
         RefreshList();
+        statusLabel.Text = $"Kept all {group.Files.Count:N0} files in {group.GroupName}. {DescribeSavings(prefix: "Remaining potential savings")}";
         SelectAt(index);
         UpdateCommandState();
-        statusLabel.Text = $"Kept all {group.Files.Count:N0} files in {group.GroupName}. {DescribeSavings(prefix: "Remaining potential savings")}";
     }
 
     /// <summary>The duplicate or similar-shot group <paramref name="file"/> belongs to, if any.</summary>
@@ -1467,12 +1507,11 @@ public partial class MainForm : Form
         deleteDuplicateCopiesMenuItem.Enabled = !busy && _duplicates?.Groups.Count > 0;
         deleteHeicMenuItem.Enabled = !busy && _files.Any(IsHeic);
         moveToUploadMenuItem.Enabled = !busy && _files.Count > 0;
-        // Delete follows the visible tab; the group commands only make sense in the Files tab.
+        // Delete and the group commands follow the visible tab.
         var galleryTab = ActiveGalleryTab;
         deleteMenuItem.Enabled = !busy
             && (galleryTab is not null ? galleryTab.Gallery.SelectedItems.Count > 0 : imageListView.SelectedItems.Count > 0);
-        bool inGroup = galleryTab is null && imageListView.SelectedItems.Count > 0
-            && GroupOf((ImageFile)imageListView.SelectedItems[0].Tag!) is not null;
+        bool inGroup = CommandFile is { } commandFile && GroupOf(commandFile) is not null;
         deleteGroupMenuItem.Enabled = !busy && inGroup;
         keepThisFileMenuItem.Enabled = !busy && inGroup;
         keepGroupMenuItem.Enabled = !busy && inGroup;

@@ -13,11 +13,16 @@ public sealed class ThumbnailGallery : ListView
     private const int TilePadding = 8;
     private const int LabelHeight = 22;
     private const int Workers = 4;
+    private static readonly Color HighlightColor = Color.FromArgb(60, 170, 60);
+    private static readonly Color HighlightTextColor = Color.FromArgb(0, 90, 0);
+    private Font? _boldFont;
 
     private readonly Size _box;
     private readonly Dictionary<ImageFile, ListViewItem> _items = [];
     /// <summary>Thumbnails by file path. Null marks a file that could not be decoded.</summary>
     private readonly Dictionary<string, Bitmap?> _thumbnails = [];
+    private readonly Dictionary<string, ListViewGroup> _groups = [];
+    private readonly HashSet<ImageFile> _highlighted = [];
     private readonly Queue<(ImageFile File, ListViewItem Item)> _queue = new();
     private CancellationTokenSource _cts = new();
     private int _workers;
@@ -47,7 +52,10 @@ public sealed class ThumbnailGallery : ListView
         _cts = new CancellationTokenSource();
         _queue.Clear();
         _items.Clear();
+        _highlighted.Clear();
+        _groups.Clear();
         Items.Clear();
+        Groups.Clear();
         foreach (var thumbnail in _thumbnails.Values)
         {
             thumbnail?.Dispose();
@@ -56,12 +64,20 @@ public sealed class ThumbnailGallery : ListView
     }
 
     /// <summary>
-    /// Brings the grid in line with <paramref name="wanted"/>: drops files no longer in it,
-    /// appends new ones in the order given and queues their thumbnails.
+    /// Brings the grid in line with <paramref name="wanted"/>, in that order: drops files no
+    /// longer in it, adds new ones and queues their thumbnails, and refreshes every label.
+    /// With <paramref name="group"/> the tiles are shown in sections, one per distinct key.
+    /// <paramref name="highlight"/> marks the tiles to frame as the pick of their group.
     /// </summary>
-    public void Sync(IReadOnlyList<ImageFile> wanted, Func<ImageFile, string> label, Func<ImageFile, string> toolTip)
+    public void Sync(
+        IReadOnlyList<ImageFile> wanted,
+        Func<ImageFile, string> label,
+        Func<ImageFile, string> toolTip,
+        Func<ImageFile, (string Key, string Header)>? group = null,
+        Func<ImageFile, bool>? highlight = null)
     {
         var wantedSet = wanted.ToHashSet();
+        _highlighted.Clear();
 
         BeginUpdate();
         foreach (var (file, item) in _items.Where(kv => !wantedSet.Contains(kv.Key)).ToList())
@@ -74,22 +90,71 @@ public sealed class ThumbnailGallery : ListView
             }
         }
 
+        var ordered = new List<ListViewItem>(wanted.Count);
         foreach (var file in wanted)
         {
-            if (_items.ContainsKey(file))
+            if (!_items.TryGetValue(file, out var item))
             {
-                continue;
+                item = new ListViewItem { Tag = file, ToolTipText = toolTip(file) };
+                if (!_thumbnails.ContainsKey(file.Path))
+                {
+                    _queue.Enqueue((file, item));
+                }
+                _items.Add(file, item);
             }
+            ordered.Add(item);
+        }
 
-            var item = new ListViewItem(label(file)) { Tag = file, ToolTipText = toolTip(file) };
-            if (!_thumbnails.ContainsKey(file.Path))
+        // Re-add everything only when the order or membership changed, so a plain refresh
+        // keeps the selection and scroll position.
+        if (!Items.Cast<ListViewItem>().SequenceEqual(ordered))
+        {
+            Items.Clear();
+            Groups.Clear();
+            _groups.Clear();
+            Items.AddRange(ordered.ToArray());
+        }
+
+        ShowGroups = group is not null;
+        foreach (var item in ordered)
+        {
+            var file = (ImageFile)item.Tag!;
+            string text = label(file);
+            if (item.Text != text)
             {
-                _queue.Enqueue((file, item));
+                item.Text = text;
             }
-            _items.Add(file, item);
-            Items.Add(item);
+            if (highlight?.Invoke(file) == true)
+            {
+                _highlighted.Add(file);
+            }
+            if (group is not null)
+            {
+                var (key, header) = group(file);
+                if (!_groups.TryGetValue(key, out var listGroup))
+                {
+                    listGroup = new ListViewGroup(header);
+                    _groups.Add(key, listGroup);
+                    Groups.Add(listGroup);
+                }
+                if (listGroup.Header != header)
+                {
+                    listGroup.Header = header;
+                }
+                if (item.Group != listGroup)
+                {
+                    item.Group = listGroup;
+                }
+            }
+        }
+
+        foreach (var (key, listGroup) in _groups.Where(kv => kv.Value.Items.Count == 0).ToList())
+        {
+            Groups.Remove(listGroup);
+            _groups.Remove(key);
         }
         EndUpdate();
+        Invalidate();
 
         for (int i = _workers; i < Workers && i < _queue.Count; i++)
         {
@@ -217,9 +282,17 @@ public sealed class ThumbnailGallery : ListView
                 selected ? SystemColors.HighlightText : SystemColors.GrayText, centred);
         }
 
+        bool highlighted = _highlighted.Contains(file);
+        if (highlighted)
+        {
+            // A green frame just inside the tile, clear of the selection colour.
+            using var pen = new Pen(HighlightColor, 3);
+            e.Graphics.DrawRectangle(pen, Rectangle.Inflate(bounds, -3, -3));
+        }
+
         var labelArea = new Rectangle(imageArea.X, imageArea.Bottom + 2, _box.Width, LabelHeight);
-        TextRenderer.DrawText(e.Graphics, e.Item.Text, Font, labelArea,
-            selected ? SystemColors.HighlightText : ForeColor, centred);
+        TextRenderer.DrawText(e.Graphics, e.Item.Text, highlighted ? (_boldFont ??= new Font(Font, FontStyle.Bold)) : Font, labelArea,
+            selected ? SystemColors.HighlightText : highlighted ? HighlightTextColor : ForeColor, centred);
 
         if (e.Item.Focused && Focused)
         {
@@ -251,6 +324,7 @@ public sealed class ThumbnailGallery : ListView
         if (disposing)
         {
             _cts.Cancel();
+            _boldFont?.Dispose();
             foreach (var thumbnail in _thumbnails.Values)
             {
                 thumbnail?.Dispose();

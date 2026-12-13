@@ -56,6 +56,10 @@ A Windows Forms (.NET 10, Windows 10 SDK 19041 or later) desktop app for tidying
 - Blurry tab: the same thumbnail view for every image below the blur threshold, in a 400 x 400 px
   box, blurriest first, with the sharpness score under each. It follows the threshold, so
   changing it under Analyse > Blur Threshold adds or removes thumbnails.
+- Similar Shots tab: the same thumbnail view with one section per similar-shot group, so a burst
+  can be compared side by side. The sharpest of each group comes first with a green frame. With
+  one thumbnail selected, F10 keeps only that one of its group, F12 keeps the whole group and
+  Shift+Delete removes the whole group, as in the Files tab.
 - "Show only flagged" hides files with no issue once an analysis has run.
 - Bulk removal from the File menu, each after a confirmation showing count and size: Move Duplicate
   Copies (every non-best member of every group), Move Live Photo Clips (clips whose photo is still
