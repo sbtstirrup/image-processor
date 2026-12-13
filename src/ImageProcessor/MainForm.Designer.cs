@@ -23,6 +23,8 @@ partial class MainForm
         deleteMenuItem = new ToolStripMenuItem();
         deleteGroupMenuItem = new ToolStripMenuItem();
         keepThisFileMenuItem = new ToolStripMenuItem();
+        keepGroupMenuItem = new ToolStripMenuItem();
+        keepGroupContextMenuItem = new ToolStripMenuItem();
         deleteGroupContextMenuItem = new ToolStripMenuItem();
         deleteLivePhotoClipsMenuItem = new ToolStripMenuItem();
         deleteOrphanClipsMenuItem = new ToolStripMenuItem();
@@ -79,7 +81,7 @@ partial class MainForm
         //
         // fileMenuItem
         //
-        fileMenuItem.DropDownItems.AddRange(new ToolStripItem[] { openFolderMenuItem, deleteMenuItem, keepThisFileMenuItem, deleteGroupMenuItem,deleteDuplicateCopiesMenuItem, deleteLivePhotoClipsMenuItem, deleteOrphanClipsMenuItem, moveSeparator, moveToUploadMenuItem, fileSeparator, exitMenuItem });
+        fileMenuItem.DropDownItems.AddRange(new ToolStripItem[] { openFolderMenuItem, deleteMenuItem, keepThisFileMenuItem, keepGroupMenuItem, deleteGroupMenuItem, deleteDuplicateCopiesMenuItem, deleteLivePhotoClipsMenuItem, deleteOrphanClipsMenuItem, moveSeparator, moveToUploadMenuItem, fileSeparator, exitMenuItem });
         fileMenuItem.Name = "fileMenuItem";
         fileMenuItem.Text = "&File";
         //
@@ -103,6 +105,20 @@ partial class MainForm
         keepThisFileMenuItem.ShortcutKeys = Keys.F10;
         keepThisFileMenuItem.Text = "&Keep This, Move Rest of Group to Recycle Bin...";
         keepThisFileMenuItem.Click += KeepThisMenuItem_Click;
+        //
+        // keepGroupMenuItem
+        //
+        keepGroupMenuItem.Name = "keepGroupMenuItem";
+        keepGroupMenuItem.ShortcutKeys = Keys.F12;
+        keepGroupMenuItem.Text = "Keep &All in Group";
+        keepGroupMenuItem.Click += KeepGroupMenuItem_Click;
+        //
+        // keepGroupContextMenuItem
+        //
+        keepGroupContextMenuItem.Name = "keepGroupContextMenuItem";
+        keepGroupContextMenuItem.ShortcutKeyDisplayString = "F12";
+        keepGroupContextMenuItem.Text = "Keep &all in group";
+        keepGroupContextMenuItem.Click += KeepGroupMenuItem_Click;
         //
         // deleteGroupMenuItem
         //
@@ -144,7 +160,7 @@ partial class MainForm
         //
         // listContextMenu
         //
-        listContextMenu.Items.AddRange(new ToolStripItem[] { keepThisMenuItem, deleteContextMenuItem, deleteGroupContextMenuItem });
+        listContextMenu.Items.AddRange(new ToolStripItem[] { keepThisMenuItem, keepGroupContextMenuItem, deleteContextMenuItem, deleteGroupContextMenuItem });
         listContextMenu.Name = "listContextMenu";
         listContextMenu.Opening += ListContextMenu_Opening;
         //
@@ -409,6 +425,8 @@ partial class MainForm
     private ToolStripMenuItem deleteMenuItem;
     private ToolStripMenuItem deleteGroupMenuItem;
     private ToolStripMenuItem keepThisFileMenuItem;
+    private ToolStripMenuItem keepGroupMenuItem;
+    private ToolStripMenuItem keepGroupContextMenuItem;
     private ToolStripMenuItem deleteGroupContextMenuItem;
     private ToolStripMenuItem deleteLivePhotoClipsMenuItem;
     private ToolStripMenuItem deleteOrphanClipsMenuItem;

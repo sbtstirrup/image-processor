@@ -378,6 +378,7 @@ public partial class MainForm : Form
         deleteContextMenuItem.Enabled = !busy && hasSelection;
         var group = selected is null ? null : GroupOf(selected);
         deleteGroupContextMenuItem.Enabled = !busy && group is not null;
+        keepGroupContextMenuItem.Enabled = !busy && group is not null;
         deleteGroupContextMenuItem.Text = group is null
             ? "Move whole &group to Recycle Bin..."
             : $"Move whole &group ({group.Value.Files.Count:N0} files) to Recycle Bin...";
@@ -584,6 +585,45 @@ public partial class MainForm : Form
         {
             SelectAt(index);
         }
+    }
+
+    /// <summary>
+    /// Keeps every member of the selected file's duplicate or similar-shot group: the group is
+    /// dissolved so its files stop being flagged, nothing is moved, and whatever follows is selected.
+    /// </summary>
+    private void KeepGroupMenuItem_Click(object? sender, EventArgs e)
+    {
+        if (IsBusy || _runningAll || imageListView.SelectedItems.Count == 0)
+        {
+            return;
+        }
+
+        var selected = (ImageFile)imageListView.SelectedItems[0].Tag!;
+        if (GroupOf(selected) is not { } group)
+        {
+            statusLabel.Text = $"{selected.RelativePath} is not in a duplicate or similar-shot group.";
+            return;
+        }
+
+        int index = FirstIndexOf(group.Files);
+        bool isDuplicateGroup = _duplicates?.Matches.ContainsKey(selected) == true;
+        foreach (var file in group.Files)
+        {
+            if (isDuplicateGroup)
+            {
+                _duplicates = _duplicates?.Without(file);
+            }
+            else
+            {
+                _similarShots = _similarShots?.Without(file);
+            }
+        }
+
+        _previewCts?.Cancel();
+        RefreshList();
+        SelectAt(index);
+        UpdateCommandState();
+        statusLabel.Text = $"Kept all {group.Files.Count:N0} files in {group.GroupName}. {DescribeSavings(prefix: "Remaining potential savings")}";
     }
 
     /// <summary>The duplicate or similar-shot group <paramref name="file"/> belongs to, if any.</summary>
@@ -1212,6 +1252,7 @@ public partial class MainForm : Form
             && GroupOf((ImageFile)imageListView.SelectedItems[0].Tag!) is not null;
         deleteGroupMenuItem.Enabled = !busy && inGroup;
         keepThisFileMenuItem.Enabled = !busy && inGroup;
+        keepGroupMenuItem.Enabled = !busy && inGroup;
     }
 
     private async void ImageListView_SelectedIndexChanged(object? sender, EventArgs e)

@@ -56,6 +56,10 @@ A Windows Forms (.NET 10, Windows 10 SDK 19041 or later) desktop app for tidying
   group for "Keep this, move the others", which overrides the automatic choice. F10 (or File >
   Keep This, Move Rest of Group to Recycle Bin) does the same from the keyboard: it asks first
   (Enter confirms) and then selects the next file in the list.
+- F12 (or File > Keep All in Group, also on the right-click menu) keeps every member of the
+  selected file's duplicate or similar-shot group: the group is dissolved so its files are no
+  longer flagged, nothing is moved, and the next file in the list is selected. The decision
+  lasts until the folder is rescanned or the analysis is run again.
 - Shift+Delete (or File > Move Whole Group to Recycle Bin, also on the right-click menu) removes
   every member of the selected file's duplicate or similar-shot group, best copy included, for
   when none of them is worth keeping. It asks first (Enter confirms) and then selects the next
