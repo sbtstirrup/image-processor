@@ -24,6 +24,7 @@ partial class MainForm
         blurryTabPage = new TabPage();
         similarShotsTabPage = new TabPage();
         duplicatesTabPage = new TabPage();
+        livePhotosTabPage = new TabPage();
         menuStrip = new MenuStrip();
         fileMenuItem = new ToolStripMenuItem();
         openFolderMenuItem = new ToolStripMenuItem();
@@ -389,6 +390,7 @@ partial class MainForm
         viewTabControl.Controls.Add(blurryTabPage);
         viewTabControl.Controls.Add(duplicatesTabPage);
         viewTabControl.Controls.Add(similarShotsTabPage);
+        viewTabControl.Controls.Add(livePhotosTabPage);
         viewTabControl.Dock = DockStyle.Fill;
         viewTabControl.Name = "viewTabControl";
         viewTabControl.SelectedIndexChanged += ViewTabControl_SelectedIndexChanged;
@@ -406,6 +408,12 @@ partial class MainForm
         screenshotsTabPage.Name = "screenshotsTabPage";
         screenshotsTabPage.Text = "Screenshots";
         screenshotsTabPage.UseVisualStyleBackColor = true;
+        //
+        // livePhotosTabPage
+        //
+        livePhotosTabPage.Name = "livePhotosTabPage";
+        livePhotosTabPage.Text = "Live Photo Clips";
+        livePhotosTabPage.UseVisualStyleBackColor = true;
         //
         // duplicatesTabPage
         //
@@ -482,6 +490,7 @@ partial class MainForm
     private TabPage blurryTabPage;
     private TabPage similarShotsTabPage;
     private TabPage duplicatesTabPage;
+    private TabPage livePhotosTabPage;
     private MenuStrip menuStrip;
     private ToolStripMenuItem fileMenuItem;
     private ToolStripMenuItem openFolderMenuItem;

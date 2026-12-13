@@ -166,6 +166,18 @@ public partial class MainForm : Form
                 return ($"{g.Id}", $"Similar shots {g.Id}: {g.Files.Count} taken within {g.Span.TotalSeconds:0.#} s");
             },
             highlight: file => _similarShots?.Matches.TryGetValue(file, out var match) == true && match.IsSharpest);
+
+        // Each clip as its middle frame, split into those whose photo survives and the orphans.
+        AddGalleryTab(livePhotosTabPage, "Live Photo Clips", "Live Photo clip", new Size(400, 400),
+            () => _livePhotos is { } livePhotos
+                ? _files.Where(livePhotos.IsClip).OrderByDescending(f => livePhotos.Clips[f].PhotoPresent).ToList()
+                : null,
+            file => _livePhotos?.Clips.TryGetValue(file, out var clip) == true
+                ? $"{Path.GetFileName(file.Path)}  ({VideoDecoder.FormatDuration(clip.Duration)})"
+                : Path.GetFileName(file.Path),
+            group: file => _livePhotos!.Clips[file].PhotoPresent
+                ? ("paired", "Clips whose photo is still present")
+                : ("orphaned", "Orphaned clips (photo no longer present)"));
     }
 
     private void AddGalleryTab(TabPage page, string title, string noun, Size box, Func<List<ImageFile>?> wanted, Func<ImageFile, string> label,

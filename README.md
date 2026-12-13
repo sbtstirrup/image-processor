@@ -64,6 +64,9 @@ A Windows Forms (.NET 10, Windows 10 SDK 19041 or later) desktop app for tidying
   can be compared side by side. The sharpest of each group comes first with a green frame. With
   one thumbnail selected, F10 keeps only that one of its group, F12 keeps the whole group and
   Shift+Delete removes the whole group, as in the Files tab.
+- Live Photo Clips tab: the same thumbnail view for every Live Photo clip, shown as its middle
+  frame with the duration, in two sections: clips whose photo is still present, and orphaned
+  clips. The photos themselves are not listed, so nothing here removes one.
 - "Show only flagged" hides files with no issue once an analysis has run.
 - Bulk removal from the File menu, each after a confirmation showing count and size: Move Duplicate
   Copies (every non-best member of every group), Move Live Photo Clips (clips whose photo is still
