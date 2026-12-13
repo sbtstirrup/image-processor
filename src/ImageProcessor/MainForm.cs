@@ -376,6 +376,11 @@ public partial class MainForm : Form
         var others = selected is null ? null : OthersInGroup(selected);
 
         deleteContextMenuItem.Enabled = !busy && hasSelection;
+        var group = selected is null ? null : GroupOf(selected);
+        deleteGroupContextMenuItem.Enabled = !busy && group is not null;
+        deleteGroupContextMenuItem.Text = group is null
+            ? "Move whole &group to Recycle Bin..."
+            : $"Move whole &group ({group.Value.Files.Count:N0} files) to Recycle Bin...";
         keepThisMenuItem.Enabled = !busy && others is not null;
         keepThisMenuItem.Text = others is null
             ? "&Keep this, move other copies to Recycle Bin..."
@@ -502,7 +507,7 @@ public partial class MainForm : Form
 
     private async void KeepThisMenuItem_Click(object? sender, EventArgs e)
     {
-        if (imageListView.SelectedItems.Count == 0 || _duplicates is null)
+        if (IsBusy || _runningAll || imageListView.SelectedItems.Count == 0)
         {
             return;
         }
@@ -514,47 +519,118 @@ public partial class MainForm : Form
             return;
         }
 
-        await RemoveFilesAsync(others.Files, $"other {others.What} of {keeper.RelativePath}",
-            $"{keeper.RelativePath} is kept. The other {others.Files.Count:N0} member(s) of {others.GroupName} are moved.");
+        // The group dissolves once only the keeper is left, so whatever takes its place is next.
+        int index = FirstIndexOf(others.Files.Append(keeper));
+
+        // OK is the default here: this is reachable by F10, so Enter should finish it.
+        bool removed = await RemoveFilesAsync(others.Files, $"other {others.What} of {keeper.RelativePath}",
+            $"{keeper.RelativePath} is kept. The other {others.Files.Count:N0} member(s) of {others.GroupName} are moved.",
+            defaultOk: true);
+        if (removed)
+        {
+            SelectAt(index);
+        }
     }
 
-    /// <summary>The other members of the duplicate or similar-shot group <paramref name="file"/> belongs to, if any.</summary>
-    private (IReadOnlyList<ImageFile> Files, string What, string GroupName)? OthersInGroup(ImageFile file)
+    /// <summary>The lowest list position occupied by any of <paramref name="files"/>.</summary>
+    private int FirstIndexOf(IEnumerable<ImageFile> files)
+    {
+        var members = files.ToHashSet();
+        return imageListView.Items.Cast<ListViewItem>()
+            .Where(i => members.Contains((ImageFile)i.Tag!))
+            .Min(i => i.Index);
+    }
+
+    /// <summary>Selects the row at <paramref name="index"/> (or the last row) and gives the list the focus.</summary>
+    private void SelectAt(int index)
+    {
+        if (imageListView.Items.Count == 0)
+        {
+            return;
+        }
+        var next = imageListView.Items[Math.Min(index, imageListView.Items.Count - 1)];
+        next.Selected = true;
+        next.Focused = true;
+        next.EnsureVisible();
+        imageListView.Focus();
+    }
+
+    /// <summary>
+    /// Moves every member of the selected file's duplicate or similar-shot group to the
+    /// Recycle Bin, for when none of them is worth keeping, then selects whatever follows.
+    /// </summary>
+    private async void DeleteGroupMenuItem_Click(object? sender, EventArgs e)
+    {
+        if (IsBusy || _runningAll || imageListView.SelectedItems.Count == 0)
+        {
+            return;
+        }
+
+        var selected = (ImageFile)imageListView.SelectedItems[0].Tag!;
+        if (GroupOf(selected) is not { } group)
+        {
+            statusLabel.Text = $"{selected.RelativePath} is not in a duplicate or similar-shot group.";
+            return;
+        }
+
+        int index = FirstIndexOf(group.Files);
+
+        // OK is the default here: Shift+Delete is a deliberate chord, so Enter should finish it.
+        bool removed = await RemoveFilesAsync(group.Files, $"files in {group.GroupName}",
+            "Every member of the group is moved, including the one highlighted as best. Nothing from this group is kept.",
+            defaultOk: true);
+
+        if (removed)
+        {
+            SelectAt(index);
+        }
+    }
+
+    /// <summary>The duplicate or similar-shot group <paramref name="file"/> belongs to, if any.</summary>
+    private (IReadOnlyList<ImageFile> Files, string What, string GroupName)? GroupOf(ImageFile file)
     {
         if (_duplicates?.Matches.TryGetValue(file, out var duplicate) == true)
         {
-            return (duplicate.Group.Files.Where(f => f != file).ToList(), "copies", $"duplicate group {duplicate.Group.Id}");
+            return (duplicate.Group.Files.ToList(), "copies", $"duplicate group {duplicate.Group.Id}");
         }
         if (_similarShots?.Matches.TryGetValue(file, out var similar) == true)
         {
-            return (similar.Group.Files.Where(f => f != file).ToList(), "similar shots", $"similar-shot group {similar.Group.Id}");
+            return (similar.Group.Files.ToList(), "similar shots", $"similar-shot group {similar.Group.Id}");
         }
         return null;
     }
 
+    /// <summary>The other members of the duplicate or similar-shot group <paramref name="file"/> belongs to, if any.</summary>
+    private (IReadOnlyList<ImageFile> Files, string What, string GroupName)? OthersInGroup(ImageFile file) =>
+        GroupOf(file) is { } group
+            ? (group.Files.Where(f => f != file).ToList(), group.What, group.GroupName)
+            : null;
+
     /// <summary>
     /// Moves a set of files to the Recycle Bin after confirmation, with progress and cancel,
-    /// keeping the file list and every analysis result in step.
+    /// keeping the file list and every analysis result in step. Returns false when nothing
+    /// was attempted (busy, nothing to remove, or the confirmation was declined).
     /// </summary>
-    private async Task RemoveFilesAsync(IReadOnlyList<ImageFile> files, string what, string explanation)
+    private async Task<bool> RemoveFilesAsync(IReadOnlyList<ImageFile> files, string what, string explanation, bool defaultOk = false)
     {
         if (IsBusy || _runningAll)
         {
-            return;
+            return false;
         }
         if (files.Count == 0)
         {
             statusLabel.Text = $"No {what} to remove.";
-            return;
+            return false;
         }
 
         long total = files.Sum(f => f.Length);
         var answer = MessageBox.Show(this,
             $"Move {files.Count:N0} {what} ({FormatSize(total)}) to the Recycle Bin?\n\n{explanation}",
-            $"Move {what} to Recycle Bin", MessageBoxButtons.OKCancel, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2);
+            $"Move {what} to Recycle Bin", MessageBoxButtons.OKCancel, MessageBoxIcon.Question,
+            defaultOk ? MessageBoxDefaultButton.Button1 : MessageBoxDefaultButton.Button2);
         if (answer != DialogResult.OK)
         {
-            return;
+            return false;
         }
 
         var cts = new CancellationTokenSource();
@@ -598,6 +674,7 @@ public partial class MainForm : Form
             + (failed > 0 ? $" {failed:N0} could not be moved." : "")
             + (token.IsCancellationRequested ? " Cancelled before finishing." : "")
             + $" {DescribeSavings(prefix: "Remaining potential savings")}";
+        return true;
     }
 
     private async void MoveToUploadMenuItem_Click(object? sender, EventArgs e)
@@ -1131,6 +1208,10 @@ public partial class MainForm : Form
         deleteDuplicateCopiesMenuItem.Enabled = !busy && _duplicates?.Groups.Count > 0;
         moveToUploadMenuItem.Enabled = !busy && _files.Count > 0;
         deleteMenuItem.Enabled = !busy && imageListView.SelectedItems.Count > 0;
+        bool inGroup = imageListView.SelectedItems.Count > 0
+            && GroupOf((ImageFile)imageListView.SelectedItems[0].Tag!) is not null;
+        deleteGroupMenuItem.Enabled = !busy && inGroup;
+        keepThisFileMenuItem.Enabled = !busy && inGroup;
     }
 
     private async void ImageListView_SelectedIndexChanged(object? sender, EventArgs e)

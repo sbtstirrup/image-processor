@@ -53,7 +53,13 @@ A Windows Forms (.NET 10, Windows 10 SDK 19041 or later) desktop app for tidying
 - Bulk removal from the File menu, each after a confirmation showing count and size: Move Duplicate
   Copies (every non-best member of every group), Move Live Photo Clips (clips whose photo is still
   present), Move Orphaned Live Photo Clips. Right-click a file in a duplicate or similar-shot
-  group for "Keep this, move the others", which overrides the automatic choice.
+  group for "Keep this, move the others", which overrides the automatic choice. F10 (or File >
+  Keep This, Move Rest of Group to Recycle Bin) does the same from the keyboard: it asks first
+  (Enter confirms) and then selects the next file in the list.
+- Shift+Delete (or File > Move Whole Group to Recycle Bin, also on the right-click menu) removes
+  every member of the selected file's duplicate or similar-shot group, best copy included, for
+  when none of them is worth keeping. It asks first (Enter confirms) and then selects the next
+  file in the list.
 - The summary after the automatic run states the potential savings: the total size of everything
   flagged, broken down by category, each file counted once. After a bulk removal the remaining
   potential savings are shown.
