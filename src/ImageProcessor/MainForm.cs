@@ -44,12 +44,7 @@ public partial class MainForm : Form
     {
         _initialFolder = initialFolder;
         InitializeComponent();
-        screenshotListView.TileSize = new Size(
-            ThumbnailWidth + 2 * ThumbnailPadding,
-            ThumbnailHeight + 2 * ThumbnailPadding + ThumbnailLabelHeight);
-        // Owner-drawn tiles flicker as the mouse moves unless the list is double-buffered.
-        typeof(Control).GetProperty("DoubleBuffered", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)
-            ?.SetValue(screenshotListView, true);
+        CreateGalleryTabs();
         UpdateCommandState();
     }
 
@@ -92,9 +87,9 @@ public partial class MainForm : Form
 
     private async void DeleteMenuItem_Click(object? sender, EventArgs e)
     {
-        if (OnScreenshotsTab)
+        if (ActiveGalleryTab is { } tab)
         {
-            await DeleteSelectedScreenshotsAsync();
+            await DeleteSelectedThumbnailsAsync(tab);
         }
         else
         {
@@ -102,288 +97,143 @@ public partial class MainForm : Form
         }
     }
 
-    // ---- Screenshots tab: every flagged screenshot as a large thumbnail, multi-selectable ----
+    // ---- Thumbnail tabs: one flagged category each, as large multi-selectable thumbnails ----
 
-    /// <summary>The box a thumbnail is fitted into. Portrait, because most screenshots come from a phone.</summary>
-    private const int ThumbnailWidth = 300;
-    private const int ThumbnailHeight = 500;
-    private const int ThumbnailPadding = 8;
-    private const int ThumbnailLabelHeight = 22;
-    private const int ThumbnailWorkers = 4;
+    /// <summary>A tab showing the files of one flagged category in a <see cref="ThumbnailGallery"/>.</summary>
+    private sealed class GalleryTab
+    {
+        public required TabPage Page { get; init; }
+        public required ThumbnailGallery Gallery { get; init; }
+        public required string Title { get; init; }
+        /// <summary>Singular, lower case, e.g. "screenshot".</summary>
+        public required string Noun { get; init; }
+        /// <summary>The files to show, in display order, or null while the analysis has not run.</summary>
+        public required Func<List<ImageFile>?> Wanted { get; init; }
+        public required Func<ImageFile, string> Label { get; init; }
+        /// <summary>True when the results changed while the tab was hidden.</summary>
+        public bool Stale { get; set; }
+    }
 
-    private readonly Dictionary<ImageFile, ListViewItem> _screenshotItems = [];
-    /// <summary>Thumbnails by file path, already at display size. Null marks a file that could not be decoded.</summary>
-    private readonly Dictionary<string, Bitmap?> _thumbnails = [];
-    private readonly Queue<(ImageFile File, ListViewItem Item)> _thumbnailQueue = new();
-    private CancellationTokenSource _thumbnailCts = new();
-    private int _thumbnailWorkers;
-    private bool _screenshotTabStale;
+    private readonly List<GalleryTab> _galleryTabs = [];
 
-    private bool OnScreenshotsTab => viewTabControl.SelectedTab == screenshotsTabPage;
+    private GalleryTab? ActiveGalleryTab => _galleryTabs.FirstOrDefault(t => t.Page == viewTabControl.SelectedTab);
+
+    private void CreateGalleryTabs()
+    {
+        // Portrait box: most screenshots come from a phone.
+        AddGalleryTab(screenshotsTabPage, "Screenshots", "screenshot", new Size(300, 500),
+            () => _screenshots is { } screenshots ? _files.Where(f => screenshots.IsScreenshot(f)).ToList() : null,
+            file => Path.GetFileName(file.Path));
+
+        // Square box, blurriest first, with the score under each so the threshold can be judged.
+        AddGalleryTab(blurryTabPage, "Blurry", "blurry image", new Size(400, 400),
+            () => _blur is { } blur
+                ? _files.Where(f => blur.IsBlurry(f, _settings.BlurThreshold)).OrderBy(f => blur.Sharpness[f]).ToList()
+                : null,
+            file => _blur?.Sharpness.TryGetValue(file, out var sharpness) == true
+                ? $"{Path.GetFileName(file.Path)}  (sharpness {sharpness:0})"
+                : Path.GetFileName(file.Path));
+    }
+
+    private void AddGalleryTab(TabPage page, string title, string noun, Size box, Func<List<ImageFile>?> wanted, Func<ImageFile, string> label)
+    {
+        var tab = new GalleryTab
+        {
+            Page = page,
+            Gallery = new ThumbnailGallery(box),
+            Title = title,
+            Noun = noun,
+            Wanted = wanted,
+            Label = label,
+        };
+        tab.Gallery.SelectedIndexChanged += (_, _) =>
+        {
+            UpdateCommandState();
+            DescribeGallerySelection(tab);
+        };
+        tab.Gallery.ItemActivate += (_, _) => OpenInFilesTab(tab);
+        page.Controls.Add(tab.Gallery);
+        _galleryTabs.Add(tab);
+    }
 
     private void ViewTabControl_SelectedIndexChanged(object? sender, EventArgs e)
     {
-        if (OnScreenshotsTab)
+        if (ActiveGalleryTab is { } tab)
         {
-            if (_screenshotTabStale)
+            if (tab.Stale)
             {
-                SyncScreenshotTab();
+                SyncGalleryTab(tab);
             }
-            DescribeScreenshotSelection();
+            DescribeGallerySelection(tab);
         }
         UpdateCommandState();
     }
 
     /// <summary>Forgets every thumbnail; used when a different folder is loaded.</summary>
-    private void ResetScreenshotTab()
+    private void ResetGalleryTabs()
     {
-        _thumbnailCts.Cancel();
-        _thumbnailCts = new CancellationTokenSource();
-        _thumbnailQueue.Clear();
-        _screenshotItems.Clear();
-        screenshotListView.Items.Clear();
-        foreach (var thumbnail in _thumbnails.Values)
+        foreach (var tab in _galleryTabs)
         {
-            thumbnail?.Dispose();
-        }
-        _thumbnails.Clear();
-    }
-
-    /// <summary>Updates the tab caption, and its thumbnails too when the tab is showing (otherwise on next visit).</summary>
-    private void UpdateScreenshotTab()
-    {
-        var screenshots = _screenshots;
-        screenshotsTabPage.Text = screenshots is null
-            ? "Screenshots"
-            : $"Screenshots ({_files.Count(f => screenshots.IsScreenshot(f)):N0})";
-
-        if (OnScreenshotsTab)
-        {
-            SyncScreenshotTab();
-        }
-        else
-        {
-            _screenshotTabStale = true;
+            tab.Gallery.Reset();
         }
     }
 
-    /// <summary>
-    /// Brings the thumbnail list in line with the current screenshot results: drops files that
-    /// are gone or no longer flagged, appends new ones and queues their thumbnails.
-    /// </summary>
-    private void SyncScreenshotTab()
+    /// <summary>Updates each tab's caption, and the visible tab's thumbnails; hidden tabs catch up when next shown.</summary>
+    private void UpdateGalleryTabs()
     {
-        _screenshotTabStale = false;
-        var screenshots = _screenshots;
-        var wanted = screenshots is null ? [] : _files.Where(f => screenshots.IsScreenshot(f)).ToList();
-        var wantedSet = wanted.ToHashSet();
-
-        screenshotListView.BeginUpdate();
-        foreach (var (file, item) in _screenshotItems.Where(kv => !wantedSet.Contains(kv.Key)).ToList())
+        foreach (var tab in _galleryTabs)
         {
-            item.Remove();
-            _screenshotItems.Remove(file);
-            if (_thumbnails.Remove(file.Path, out var thumbnail))
+            var wanted = tab.Wanted();
+            tab.Page.Text = wanted is null ? tab.Title : $"{tab.Title} ({wanted.Count:N0})";
+            if (tab == ActiveGalleryTab)
             {
-                thumbnail?.Dispose();
+                SyncGalleryTab(tab, wanted);
+            }
+            else
+            {
+                tab.Stale = true;
             }
         }
-
-        foreach (var file in wanted)
-        {
-            if (_screenshotItems.ContainsKey(file))
-            {
-                continue;
-            }
-
-            var item = new ListViewItem(Path.GetFileName(file.Path))
-            {
-                Tag = file,
-                ToolTipText = $"{file.RelativePath} ({FormatSize(file.Length)})",
-            };
-            if (!_thumbnails.ContainsKey(file.Path))
-            {
-                _thumbnailQueue.Enqueue((file, item));
-            }
-            _screenshotItems.Add(file, item);
-            screenshotListView.Items.Add(item);
-        }
-        screenshotListView.EndUpdate();
-
-        for (int i = _thumbnailWorkers; i < ThumbnailWorkers && i < _thumbnailQueue.Count; i++)
-        {
-            RunThumbnailWorker();
-        }
     }
 
-    /// <summary>Decodes queued thumbnails off the UI thread, one at a time per worker, until the queue is empty.</summary>
-    private async void RunThumbnailWorker()
+    private void SyncGalleryTab(GalleryTab tab) => SyncGalleryTab(tab, tab.Wanted());
+
+    private void SyncGalleryTab(GalleryTab tab, List<ImageFile>? wanted)
     {
-        var token = _thumbnailCts.Token;
-        _thumbnailWorkers++;
-        try
-        {
-            while (!token.IsCancellationRequested && _thumbnailQueue.TryDequeue(out var entry))
-            {
-                if (entry.Item.ListView is null)
-                {
-                    continue; // removed before its turn came
-                }
-
-                string path = entry.File.Path;
-                var thumbnail = await Task.Run(() =>
-                {
-                    try
-                    {
-                        var decoded = ImageDecoder.DecodeToBitmap(path, Math.Max(ThumbnailWidth, ThumbnailHeight), token);
-                        return decoded is null ? null : FitThumbnail(decoded);
-                    }
-                    catch (Exception)
-                    {
-                        return null;
-                    }
-                });
-
-                // Dropped if the folder changed, the file went, or another worker got there first.
-                if (token.IsCancellationRequested || entry.Item.ListView is null || _thumbnails.ContainsKey(path))
-                {
-                    thumbnail?.Dispose();
-                    if (token.IsCancellationRequested)
-                    {
-                        return;
-                    }
-                    continue;
-                }
-
-                _thumbnails[path] = thumbnail;
-                screenshotListView.Invalidate(entry.Item.Bounds);
-            }
-        }
-        catch (Exception)
-        {
-            // A thumbnail that cannot be made just stays blank.
-        }
-        finally
-        {
-            _thumbnailWorkers--;
-        }
+        tab.Stale = false;
+        tab.Gallery.Sync(wanted ?? [], tab.Label, file => $"{file.RelativePath} ({FormatSize(file.Length)})");
     }
 
-    /// <summary>
-    /// Shrinks <paramref name="source"/> to fit the thumbnail box, keeping its shape, so drawing
-    /// a tile is a plain copy. Takes ownership of <paramref name="source"/>.
-    /// </summary>
-    private static Bitmap FitThumbnail(Bitmap source)
-    {
-        double scale = Math.Min((double)ThumbnailWidth / source.Width, (double)ThumbnailHeight / source.Height);
-        if (scale >= 1.0)
-        {
-            return source;
-        }
-
-        int width = Math.Max(1, (int)Math.Round(source.Width * scale));
-        int height = Math.Max(1, (int)Math.Round(source.Height * scale));
-        var fitted = new Bitmap(width, height, System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
-        using (var graphics = Graphics.FromImage(fitted))
-        {
-            graphics.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
-            graphics.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.HighQuality;
-            graphics.DrawImage(source, 0, 0, width, height);
-        }
-        source.Dispose();
-        return fitted;
-    }
-
-    private void ScreenshotListView_DrawItem(object? sender, DrawListViewItemEventArgs e)
-    {
-        var file = (ImageFile)e.Item.Tag!;
-        var bounds = e.Bounds;
-        bool selected = e.Item.Selected;
-
-        using (var back = new SolidBrush(selected ? SystemColors.Highlight : screenshotListView.BackColor))
-        {
-            e.Graphics.FillRectangle(back, bounds);
-        }
-
-        var imageArea = new Rectangle(bounds.X + ThumbnailPadding, bounds.Y + ThumbnailPadding, ThumbnailWidth, ThumbnailHeight);
-        const TextFormatFlags centred = TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter
-            | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine;
-        if (_thumbnails.TryGetValue(file.Path, out var thumbnail) && thumbnail is not null)
-        {
-            e.Graphics.DrawImageUnscaled(thumbnail,
-                imageArea.X + (ThumbnailWidth - thumbnail.Width) / 2,
-                imageArea.Y + (ThumbnailHeight - thumbnail.Height) / 2);
-        }
-        else
-        {
-            string placeholder = _thumbnails.ContainsKey(file.Path) ? "No preview" : "Loading...";
-            TextRenderer.DrawText(e.Graphics, placeholder, screenshotListView.Font, imageArea,
-                selected ? SystemColors.HighlightText : SystemColors.GrayText, centred);
-        }
-
-        var labelArea = new Rectangle(imageArea.X, imageArea.Bottom + 2, ThumbnailWidth, ThumbnailLabelHeight);
-        TextRenderer.DrawText(e.Graphics, e.Item.Text, screenshotListView.Font, labelArea,
-            selected ? SystemColors.HighlightText : screenshotListView.ForeColor, centred);
-
-        if (e.Item.Focused && screenshotListView.Focused)
-        {
-            ControlPaint.DrawFocusRectangle(e.Graphics, Rectangle.Inflate(bounds, -2, -2));
-        }
-    }
-
-    private void ScreenshotListView_SelectedIndexChanged(object? sender, EventArgs e)
-    {
-        UpdateCommandState();
-        DescribeScreenshotSelection();
-    }
-
-    private void DescribeScreenshotSelection()
+    private void DescribeGallerySelection(GalleryTab tab)
     {
         if (IsBusy || _runningAll)
         {
             return; // the status line is showing progress
         }
 
-        int selected = screenshotListView.SelectedItems.Count;
-        if (selected > 0)
+        var selected = tab.Gallery.SelectedFiles;
+        if (selected.Count > 0)
         {
-            long bytes = screenshotListView.SelectedItems.Cast<ListViewItem>().Sum(i => ((ImageFile)i.Tag!).Length);
-            statusLabel.Text = $"{selected:N0} screenshot(s) selected ({FormatSize(bytes)}). Press Delete to move them to the Recycle Bin.";
+            statusLabel.Text = $"{selected.Count:N0} {tab.Noun}(s) selected ({FormatSize(selected.Sum(f => f.Length))}). Press Delete to move them to the Recycle Bin.";
         }
-        else if (_screenshots is null)
+        else if (tab.Wanted() is null)
         {
-            statusLabel.Text = "Screenshots appear here once the screenshot analysis has run.";
+            statusLabel.Text = $"This tab fills in once the {tab.Noun} analysis has run.";
         }
         else
         {
-            statusLabel.Text = $"{screenshotListView.Items.Count:N0} screenshot(s). Select with Ctrl or Shift click (Ctrl+A for all) and press Delete; double-click one to open it in the Files tab.";
+            statusLabel.Text = $"{tab.Gallery.Items.Count:N0} {tab.Noun}(s). Select with Ctrl or Shift click (Ctrl+A for all) and press Delete; double-click one to open it in the Files tab.";
         }
     }
 
-    private void ScreenshotListView_KeyDown(object? sender, KeyEventArgs e)
+    /// <summary>Opens the double-clicked thumbnail's file in the Files tab, where it is previewed at full size.</summary>
+    private void OpenInFilesTab(GalleryTab tab)
     {
-        if (e.KeyData == (Keys.Control | Keys.A))
-        {
-            screenshotListView.BeginUpdate();
-            foreach (ListViewItem item in screenshotListView.Items)
-            {
-                item.Selected = true;
-            }
-            screenshotListView.EndUpdate();
-            e.Handled = true;
-            e.SuppressKeyPress = true;
-        }
-    }
-
-    /// <summary>Opens the double-clicked screenshot in the Files tab, where it is previewed at full size.</summary>
-    private void ScreenshotListView_ItemActivate(object? sender, EventArgs e)
-    {
-        if (screenshotListView.SelectedItems.Count == 0)
+        if (tab.Gallery.SelectedFiles is not [var file, ..])
         {
             return;
         }
 
-        var file = (ImageFile)screenshotListView.SelectedItems[0].Tag!;
         var target = imageListView.Items.Cast<ListViewItem>().FirstOrDefault(i => ReferenceEquals(i.Tag, file));
         if (target is null)
         {
@@ -401,15 +251,16 @@ public partial class MainForm : Form
     /// Moves the selected thumbnails' files to the Recycle Bin. One file goes straight away,
     /// like Delete in the Files tab; several ask first.
     /// </summary>
-    private async Task DeleteSelectedScreenshotsAsync()
+    private async Task DeleteSelectedThumbnailsAsync(GalleryTab tab)
     {
-        if (IsBusy || _runningAll || screenshotListView.SelectedItems.Count == 0)
+        var gallery = tab.Gallery;
+        if (IsBusy || _runningAll || gallery.SelectedItems.Count == 0)
         {
             return;
         }
 
-        var files = screenshotListView.SelectedItems.Cast<ListViewItem>().Select(i => (ImageFile)i.Tag!).ToList();
-        int index = screenshotListView.SelectedIndices.Cast<int>().Min();
+        var files = gallery.SelectedFiles;
+        int index = gallery.SelectedIndices.Cast<int>().Min();
 
         if (files.Count == 1)
         {
@@ -427,25 +278,18 @@ public partial class MainForm : Form
             _files.Remove(file);
             RemoveFromReports(file);
             RefreshList();
-            statusLabel.Text = $"Moved {file.RelativePath} to the Recycle Bin. {screenshotListView.Items.Count:N0} screenshot(s) remaining.";
+            statusLabel.Text = $"Moved {file.RelativePath} to the Recycle Bin. {gallery.Items.Count:N0} {tab.Noun}(s) remaining.";
         }
-        else if (!await RemoveFilesAsync(files, "selected screenshots",
-            "Only the screenshots you selected are moved.", defaultOk: true))
+        else if (!await RemoveFilesAsync(files, $"selected {tab.Noun}s",
+            $"Only the {tab.Noun}s you selected are moved.", defaultOk: true))
         {
             return;
         }
 
-        if (screenshotListView.Items.Count > 0)
-        {
-            // Selecting the next thumbnail rewrites the status line; keep the result message instead.
-            string result = statusLabel.Text ?? "";
-            var next = screenshotListView.Items[Math.Min(index, screenshotListView.Items.Count - 1)];
-            next.Selected = true;
-            next.Focused = true;
-            next.EnsureVisible();
-            screenshotListView.Focus();
-            statusLabel.Text = result;
-        }
+        // Selecting the next thumbnail rewrites the status line; keep the result message instead.
+        string result = statusLabel.Text ?? "";
+        gallery.SelectAt(index);
+        statusLabel.Text = result;
         UpdateCommandState();
     }
 
@@ -504,7 +348,7 @@ public partial class MainForm : Form
         _files.Clear();
         _duplicates = null;
         _similarShots = null;
-        ResetScreenshotTab();
+        ResetGalleryTabs();
         _blur = null;
         _screenshots = null;
         _readability = null;
@@ -1497,7 +1341,7 @@ public partial class MainForm : Form
 
         onlyFlaggedCheckBox.Visible = hasResults;
         ClearPreview();
-        UpdateScreenshotTab();
+        UpdateGalleryTabs();
     }
 
     private static double? SharpnessOf(BlurReport? blur, ImageFile file) =>
@@ -1624,10 +1468,10 @@ public partial class MainForm : Form
         deleteHeicMenuItem.Enabled = !busy && _files.Any(IsHeic);
         moveToUploadMenuItem.Enabled = !busy && _files.Count > 0;
         // Delete follows the visible tab; the group commands only make sense in the Files tab.
-        bool screenshotsTab = OnScreenshotsTab;
+        var galleryTab = ActiveGalleryTab;
         deleteMenuItem.Enabled = !busy
-            && (screenshotsTab ? screenshotListView.SelectedItems.Count > 0 : imageListView.SelectedItems.Count > 0);
-        bool inGroup = !screenshotsTab && imageListView.SelectedItems.Count > 0
+            && (galleryTab is not null ? galleryTab.Gallery.SelectedItems.Count > 0 : imageListView.SelectedItems.Count > 0);
+        bool inGroup = galleryTab is null && imageListView.SelectedItems.Count > 0
             && GroupOf((ImageFile)imageListView.SelectedItems[0].Tag!) is not null;
         deleteGroupMenuItem.Enabled = !busy && inGroup;
         keepThisFileMenuItem.Enabled = !busy && inGroup;
@@ -1752,7 +1596,6 @@ public partial class MainForm : Form
     {
         _operationCts?.Cancel();
         _previewCts?.Cancel();
-        _thumbnailCts.Cancel();
         base.OnFormClosing(e);
     }
 

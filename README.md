@@ -53,6 +53,9 @@ A Windows Forms (.NET 10, Windows 10 SDK 19041 or later) desktop app for tidying
   background the first time the tab is opened. Select several with Ctrl or Shift click (Ctrl+A
   for all) and press Delete to move them to the Recycle Bin; one file goes straight away, several
   ask first. Double-click a thumbnail to open it in the Files tab at full size.
+- Blurry tab: the same thumbnail view for every image below the blur threshold, in a 400 x 400 px
+  box, blurriest first, with the sharpness score under each. It follows the threshold, so
+  changing it under Analyse > Blur Threshold adds or removes thumbnails.
 - "Show only flagged" hides files with no issue once an analysis has run.
 - Bulk removal from the File menu, each after a confirmation showing count and size: Move Duplicate
   Copies (every non-best member of every group), Move Live Photo Clips (clips whose photo is still
@@ -110,6 +113,7 @@ dotnet run --project src/ImageProcessor -- "C:\Photos"
 - `src/ImageProcessor/Program.cs` - application entry point
 - `src/ImageProcessor/MainForm.cs` - main window logic (folder scan, preview)
 - `src/ImageProcessor/MainForm.Designer.cs` - main window layout
+- `src/ImageProcessor/ThumbnailGallery.cs` - owner-drawn, multi-select thumbnail grid used by the Screenshots and Blurry tabs
 - `src/ImageProcessor/Scanning/FolderScanner.cs` - background recursive file enumeration, reported in batches
 - `src/ImageProcessor/Imaging/ImageDecoder.cs` - SkiaSharp decoding (downscaled, orientation-corrected) and GDI+ conversion
 - `src/ImageProcessor/Analysis/PerceptualHash.cs` - 64-bit dHash and Hamming distance

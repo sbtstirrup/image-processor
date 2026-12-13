@@ -21,7 +21,7 @@ partial class MainForm
         viewTabControl = new TabControl();
         filesTabPage = new TabPage();
         screenshotsTabPage = new TabPage();
-        screenshotListView = new ListView();
+        blurryTabPage = new TabPage();
         menuStrip = new MenuStrip();
         fileMenuItem = new ToolStripMenuItem();
         openFolderMenuItem = new ToolStripMenuItem();
@@ -384,6 +384,7 @@ partial class MainForm
         //
         viewTabControl.Controls.Add(filesTabPage);
         viewTabControl.Controls.Add(screenshotsTabPage);
+        viewTabControl.Controls.Add(blurryTabPage);
         viewTabControl.Dock = DockStyle.Fill;
         viewTabControl.Name = "viewTabControl";
         viewTabControl.SelectedIndexChanged += ViewTabControl_SelectedIndexChanged;
@@ -397,26 +398,16 @@ partial class MainForm
         //
         // screenshotsTabPage
         //
-        screenshotsTabPage.Controls.Add(screenshotListView);
+        // The thumbnail galleries are added to these pages in MainForm.CreateGalleryTabs.
         screenshotsTabPage.Name = "screenshotsTabPage";
         screenshotsTabPage.Text = "Screenshots";
         screenshotsTabPage.UseVisualStyleBackColor = true;
         //
-        // screenshotListView
+        // blurryTabPage
         //
-        // Tile view drawn by the form: unlike an ImageList, a tile has no 256 px size limit.
-        screenshotListView.Dock = DockStyle.Fill;
-        screenshotListView.HideSelection = false;
-        screenshotListView.MultiSelect = true;
-        screenshotListView.Name = "screenshotListView";
-        screenshotListView.OwnerDraw = true;
-        screenshotListView.ShowItemToolTips = true;
-        screenshotListView.UseCompatibleStateImageBehavior = false;
-        screenshotListView.View = View.Tile;
-        screenshotListView.DrawItem += ScreenshotListView_DrawItem;
-        screenshotListView.ItemActivate += ScreenshotListView_ItemActivate;
-        screenshotListView.KeyDown += ScreenshotListView_KeyDown;
-        screenshotListView.SelectedIndexChanged += ScreenshotListView_SelectedIndexChanged;
+        blurryTabPage.Name = "blurryTabPage";
+        blurryTabPage.Text = "Blurry";
+        blurryTabPage.UseVisualStyleBackColor = true;
         //
         // statusStrip
         //
@@ -472,7 +463,7 @@ partial class MainForm
     private TabControl viewTabControl;
     private TabPage filesTabPage;
     private TabPage screenshotsTabPage;
-    private ListView screenshotListView;
+    private TabPage blurryTabPage;
     private MenuStrip menuStrip;
     private ToolStripMenuItem fileMenuItem;
     private ToolStripMenuItem openFolderMenuItem;
