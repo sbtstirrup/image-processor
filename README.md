@@ -150,16 +150,17 @@ A Windows Forms (.NET 10, Windows 10 SDK 19041 or later) desktop app for tidying
   duplicate group; HEICs with no JPEG are left alone), Move All HEIC Files (every `.heic` and
   `.heif` file, with a warning of how many have no JPEG). Right-click a file in a duplicate or similar-shot
   group for "Keep this, move the others", which overrides the automatic choice. F10 (or File >
-  Keep This, Move Rest of Group to Recycle Bin) does the same from the keyboard: it asks first
-  (Enter confirms) and then selects the next file in the list.
+  Keep This, Move Rest of Group to Recycle Bin) does the same from the keyboard: the others go
+  to the Recycle Bin straight away, with no confirmation, and the next file in the list is
+  selected.
 - F12 (or File > Keep All in Group, also on the right-click menu) keeps every member of the
   selected file's duplicate or similar-shot group: the group is dissolved so its files are no
   longer flagged, nothing is moved, and the next file in the list is selected. The decision
   lasts until the folder is rescanned or the analysis is run again.
 - Shift+Delete (or File > Move Whole Group to Recycle Bin, also on the right-click menu) removes
   every member of the selected file's duplicate or similar-shot group, best copy included, for
-  when none of them is worth keeping. It asks first (Enter confirms) and then selects the next
-  file in the list.
+  when none of them is worth keeping. They go to the Recycle Bin straight away, with no
+  confirmation, and the next file in the list is selected.
 - The summary after the automatic run states the potential savings: the total size of everything
   flagged, broken down by category, each file counted once. After a bulk removal the remaining
   potential savings are shown.

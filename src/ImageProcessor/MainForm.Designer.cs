@@ -123,7 +123,7 @@ partial class MainForm
         //
         keepThisFileMenuItem.Name = "keepThisFileMenuItem";
         keepThisFileMenuItem.ShortcutKeys = Keys.F10;
-        keepThisFileMenuItem.Text = "&Keep This, Move Rest of Group to Recycle Bin...";
+        keepThisFileMenuItem.Text = "&Keep This, Move Rest of Group to Recycle Bin";
         keepThisFileMenuItem.Click += KeepThisMenuItem_Click;
         //
         // selectAllButBestMenuItem
@@ -158,7 +158,7 @@ partial class MainForm
         //
         deleteGroupMenuItem.Name = "deleteGroupMenuItem";
         deleteGroupMenuItem.ShortcutKeys = Keys.Shift | Keys.Delete;
-        deleteGroupMenuItem.Text = "Move Whole &Group to Recycle Bin...";
+        deleteGroupMenuItem.Text = "Move Whole &Group to Recycle Bin";
         deleteGroupMenuItem.Click += DeleteGroupMenuItem_Click;
         //
         // deleteLivePhotoClipsMenuItem
@@ -214,7 +214,7 @@ partial class MainForm
         //
         keepThisMenuItem.Name = "keepThisMenuItem";
         keepThisMenuItem.ShortcutKeyDisplayString = "F10";
-        keepThisMenuItem.Text = "&Keep this, move other copies to Recycle Bin...";
+        keepThisMenuItem.Text = "&Keep this, move other copies to Recycle Bin";
         keepThisMenuItem.Click += KeepThisMenuItem_Click;
         //
         // deleteContextMenuItem
@@ -228,7 +228,7 @@ partial class MainForm
         //
         deleteGroupContextMenuItem.Name = "deleteGroupContextMenuItem";
         deleteGroupContextMenuItem.ShortcutKeyDisplayString = "Shift+Del";
-        deleteGroupContextMenuItem.Text = "Move whole &group to Recycle Bin...";
+        deleteGroupContextMenuItem.Text = "Move whole &group to Recycle Bin";
         deleteGroupContextMenuItem.Click += DeleteGroupMenuItem_Click;
         //
         // fileSeparator

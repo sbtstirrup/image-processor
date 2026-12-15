@@ -739,12 +739,12 @@ public partial class MainForm : Form
         deleteGroupContextMenuItem.Enabled = !busy && group is not null;
         keepGroupContextMenuItem.Enabled = !busy && group is not null;
         deleteGroupContextMenuItem.Text = group is null
-            ? "Move whole &group to Recycle Bin..."
-            : $"Move whole &group ({group.Value.Files.Count:N0} files) to Recycle Bin...";
+            ? "Move whole &group to Recycle Bin"
+            : $"Move whole &group ({group.Value.Files.Count:N0} files) to Recycle Bin";
         keepThisMenuItem.Enabled = !busy && others is not null;
         keepThisMenuItem.Text = others is null
-            ? "&Keep this, move other copies to Recycle Bin..."
-            : $"&Keep this, move the other {others.Value.Files.Count:N0} {others.Value.What} to Recycle Bin...";
+            ? "&Keep this, move other copies to Recycle Bin"
+            : $"&Keep this, move the other {others.Value.Files.Count:N0} {others.Value.What} to Recycle Bin";
         e.Cancel = !hasSelection;
     }
 
@@ -990,10 +990,8 @@ public partial class MainForm : Form
         // The group dissolves once only the keeper is left, so whatever takes its place is next.
         int index = FirstIndexOf(others.Files.Append(keeper));
 
-        // OK is the default here: this is reachable by F10, so Enter should finish it.
-        bool removed = await RemoveFilesAsync(others.Files, $"other {others.What} of {keeper.RelativePath}",
-            $"{keeper.RelativePath} is kept. The other {others.Files.Count:N0} member(s) of {others.GroupName} are moved.",
-            defaultOk: true);
+        // No confirmation: the command says what it does, and the Recycle Bin is the way back.
+        bool removed = await RemoveFilesAsync(others.Files, $"other {others.What} of {keeper.RelativePath}", "", confirm: false);
         if (removed)
         {
             SelectAt(index);
@@ -1103,10 +1101,8 @@ public partial class MainForm : Form
 
         int index = FirstIndexOf(group.Files);
 
-        // OK is the default here: Shift+Delete is a deliberate chord, so Enter should finish it.
-        bool removed = await RemoveFilesAsync(group.Files, $"files in {group.GroupName}",
-            "Every member of the group is moved, including the one highlighted as best. Nothing from this group is kept.",
-            defaultOk: true);
+        // No confirmation: Shift+Delete is a deliberate chord, and the Recycle Bin is the way back.
+        bool removed = await RemoveFilesAsync(group.Files, $"files in {group.GroupName}", "", confirm: false);
 
         if (removed)
         {
