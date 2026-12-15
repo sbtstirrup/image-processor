@@ -119,6 +119,9 @@ public partial class MainForm : Form
         public bool Stale { get; set; }
     }
 
+    /// <summary>How many files the Largest Files tab shows.</summary>
+    private const int LargestFilesShown = 100;
+
     private readonly List<GalleryTab> _galleryTabs = [];
 
     private GalleryTab? ActiveGalleryTab => _galleryTabs.FirstOrDefault(t => t.Page == viewTabControl.SelectedTab);
@@ -202,6 +205,12 @@ public partial class MainForm : Form
                 DateProblemKind.Implausible => ("implausible", "Implausible capture date"),
                 _ => ("misfiled", "In a Year\\Month folder for a different month"),
             });
+
+        // The biggest files, largest first, whatever they are: where the space goes. Needs no
+        // analysis, so it is filled as soon as a folder is scanned.
+        AddGalleryTab(largestTabPage, "Largest Files", "large file", new Size(300, 300),
+            () => _files.OrderByDescending(f => f.Length).ThenBy(f => f.Path, StringComparer.OrdinalIgnoreCase).Take(LargestFilesShown).ToList(),
+            file => $"{Path.GetFileName(file.Path)}  ({FormatSize(file.Length)})");
 
         // One section per reason. Most of these cannot be drawn, so the box is small; the few
         // that the preview decoder copes with still show a picture.

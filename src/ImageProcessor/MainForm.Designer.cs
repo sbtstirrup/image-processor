@@ -61,6 +61,7 @@ partial class MainForm
         findLivePhotosMenuItem = new ToolStripMenuItem();
         findDateProblemsMenuItem = new ToolStripMenuItem();
         dateProblemsTabPage = new TabPage();
+        largestTabPage = new TabPage();
         analyseSeparator = new ToolStripSeparator();
         blurThresholdMenuItem = new ToolStripMenuItem();
         clearCacheMenuItem = new ToolStripMenuItem();
@@ -434,6 +435,7 @@ partial class MainForm
         viewTabControl.Controls.Add(orphanClipsTabPage);
         viewTabControl.Controls.Add(unreadableTabPage);
         viewTabControl.Controls.Add(dateProblemsTabPage);
+        viewTabControl.Controls.Add(largestTabPage);
         viewTabControl.Dock = DockStyle.Fill;
         viewTabControl.Name = "viewTabControl";
         viewTabControl.SelectedIndexChanged += ViewTabControl_SelectedIndexChanged;
@@ -463,6 +465,12 @@ partial class MainForm
         orphanClipsTabPage.Name = "orphanClipsTabPage";
         orphanClipsTabPage.Text = "Orphaned Clips";
         orphanClipsTabPage.UseVisualStyleBackColor = true;
+        //
+        // largestTabPage
+        //
+        largestTabPage.Name = "largestTabPage";
+        largestTabPage.Text = "Largest Files";
+        largestTabPage.UseVisualStyleBackColor = true;
         //
         // dateProblemsTabPage
         //
@@ -588,6 +596,7 @@ partial class MainForm
     private ToolStripMenuItem findLivePhotosMenuItem;
     private ToolStripMenuItem findDateProblemsMenuItem;
     private TabPage dateProblemsTabPage;
+    private TabPage largestTabPage;
     private ToolStripSeparator analyseSeparator;
     private ToolStripMenuItem blurThresholdMenuItem;
     private ToolStripMenuItem clearCacheMenuItem;

@@ -105,6 +105,9 @@ A Windows Forms (.NET 10, Windows 10 SDK 19041 or later) desktop app for tidying
   picture, Delete marks it for the Recycle Bin and Enter moves the marked ones; F10 keeps only
   the picked one, F12 keeps all, Shift+Delete removes all, Esc cancels. Nothing is moved until
   the view closes.
+- Largest Files tab: the 100 biggest files in the folder, images and videos together, largest
+  first with the size under each. It needs no analysis, so it fills as soon as the folder is
+  scanned, and Delete works as in the other tabs.
 - Unreadable tab: the same thumbnail view for every file the readability check flagged, in one
   section per reason (empty file, decode failed and so on). Most show "No preview" in a smaller
   240 x 240 px box; any the preview decoder can still open show a picture.
