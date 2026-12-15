@@ -41,9 +41,12 @@ A Windows Forms (.NET 10, Windows 10 SDK 19041 or later) desktop app for tidying
   flat backgrounds are excluded by the hard-edge requirement.
 - Find unreadable images (Analyse > Find Unreadable Images, Ctrl+U): tries to decode every file
   the way the preview does and flags the ones that fail, with a reason (HEIC with no Windows codec,
-  empty, truncated, corrupt, not an image; for videos, not a recognised container or a codec Media
-  Foundation cannot decode). Flagged rows are greyed. Selecting an unreadable file also shows the
-  reason in the status bar.
+  empty, truncated, corrupt, not an image; for videos, not a recognised container, sound with no
+  picture, or a codec Media Foundation cannot decode). Flagged rows are greyed. Selecting an
+  unreadable file also shows the reason in the status bar. A video has one frame, from its
+  middle, decoded directly by a Media Foundation source reader. An image that the duplicate or
+  blur check has already decoded completely is not decoded again, so in Run All this step only
+  has the videos and the damaged images left to look at.
 - Find Live Photo clips (Analyse > Find Live Photo Clips, Ctrl+L): videos of 5 s or less that sit
   next to a still image with the same base name are flagged as that photo's Live Photo clip, tinted
   amber. Pairing also goes by Apple's content identifier, which an iPhone writes into both the
@@ -197,6 +200,7 @@ dotnet run --project src/ImageProcessor -- "C:\Photos"
 - `src/ImageProcessor/Analysis/LivePhotoDetector.cs` - Live Photo companion clip matching by content identifier, name, duration and Takeout sidecars
 - `src/ImageProcessor/Analysis/LivePhotoIdentifier.cs` - reads the content identifier from a clip's QuickTime metadata and a still's Apple MakerNote
 - `src/ImageProcessor/Imaging/ExifReader.cs` - minimal JPEG EXIF reader (make, model, software, exposure, date, sub-second)
+- `src/ImageProcessor/Imaging/VideoProbe.cs` - can-it-decode test for a video: one frame through a Media Foundation source reader
 - `src/ImageProcessor/Imaging/VideoDecoder.cs` - video metadata and single-frame extraction via Windows Media Foundation
 - `src/ImageProcessor/Organising/CaptureDate.cs` - capture date from EXIF, Takeout sidecar or Windows properties
 - `src/ImageProcessor/Organising/PhotoOrganiser.cs` - plans and executes the Year\Month move

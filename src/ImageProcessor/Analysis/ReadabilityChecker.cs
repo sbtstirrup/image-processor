@@ -25,8 +25,13 @@ public sealed record ReadabilityReport(IReadOnlyDictionary<ImageFile, string> Pr
 
 /// <summary>
 /// Tries to decode every file the way the viewer does and records why any fail:
-/// unsupported container (HEIC, TIFF), empty or corrupt data, truncation, or for
-/// videos a container or codec Media Foundation cannot open.
+/// an unsupported container, empty or corrupt data, truncation, or for videos a
+/// container or codec Media Foundation cannot open.
+/// <para>
+/// An image is decoded small, which for a JPEG still means reading all of it; what is saved
+/// is doing that twice, see <see cref="NoteDecoded"/>. A video has one frame decoded by
+/// <see cref="VideoProbe"/>.
+/// </para>
 /// </summary>
 public sealed class ReadabilityChecker
 {
@@ -38,6 +43,16 @@ public sealed class ReadabilityChecker
     /// <summary>Returns null when the file decodes, otherwise a short reason.</summary>
     public static Task<string?> ProbeAsync(ImageFile file, CancellationToken cancellationToken = default) =>
         file.IsVideo ? ProbeVideoAsync(file.Path, cancellationToken) : Task.Run(() => ProbeImage(file.Path, cancellationToken), cancellationToken);
+
+    /// <summary>
+    /// Records that another analysis has just decoded the whole of <paramref name="file"/>,
+    /// which is all this check would find out by decoding it again. Hashing for duplicates
+    /// and measuring sharpness both decode every image, so after either of them the images
+    /// here cost nothing; only ones they could not decode completely are looked at again,
+    /// to say what is wrong with them.
+    /// </summary>
+    public static void NoteDecoded(ImageFile file) =>
+        AnalysisCache.Shared.GetOrCompute<string?>(file, AnalysisCache.Readability, () => null);
 
     /// <summary>Returns null when the image decodes, otherwise a short reason.</summary>
     public static string? ProbeImage(string path, CancellationToken cancellationToken = default)
@@ -94,10 +109,12 @@ public sealed class ReadabilityChecker
     }
 
     /// <summary>
-    /// Returns null when the video opens and a frame decodes, otherwise a short reason.
-    /// Metadata is checked first (cheap); a frame is then decoded to prove the codec works.
+    /// Returns null when the video opens and its middle frame decodes, otherwise a short reason.
     /// </summary>
-    public static async Task<string?> ProbeVideoAsync(string path, CancellationToken cancellationToken = default)
+    public static Task<string?> ProbeVideoAsync(string path, CancellationToken cancellationToken = default) =>
+        Task.Run(() => ProbeVideo(path, cancellationToken), cancellationToken);
+
+    private static string? ProbeVideo(string path, CancellationToken cancellationToken)
     {
         var (head, length, openError) = ReadHead(path);
         if (openError is not null)
@@ -111,20 +128,15 @@ public sealed class ReadabilityChecker
 
         cancellationToken.ThrowIfCancellationRequested();
 
-        var duration = await LivePhotoDetector.ReadDurationAsync(path);
-        if (duration is null)
+        return VideoProbe.Probe(path) switch
         {
-            return IdentifyContainer(head) is { } container && container != "ISO media"
+            VideoProbeResult.Decodes => null,
+            VideoProbeResult.NotMedia => IdentifyContainer(head) is { } container && container != "ISO media"
                 ? $"{container} container is not recognised as video"
-                : "Not a recognised video format";
-        }
-
-        cancellationToken.ThrowIfCancellationRequested();
-
-        using var frame = await VideoDecoder.GetFrameAsync(path, 0.5, ProbeSize, cancellationToken);
-        return frame is null
-            ? "Video codec is not supported or the file is corrupt"
-            : null;
+                : "Not a recognised video format",
+            VideoProbeResult.NoVideoStream => "No picture: the file holds sound only",
+            _ => "Video codec is not supported or the file is corrupt",
+        };
     }
 
     private static (byte[] Head, long Length, string? Error) ReadHead(string path)

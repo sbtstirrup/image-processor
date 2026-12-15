@@ -81,7 +81,15 @@ public sealed class ImageSignature
 
     /// <summary>The signature of <paramref name="file"/>, from the cache when the file is unchanged since it was last computed.</summary>
     public static ImageSignature? Compute(Scanning.ImageFile file, CancellationToken cancellationToken = default) =>
-        FromData(AnalysisCache.Shared.GetOrCompute(file, AnalysisCache.Signature, () => Compute(file.Path, cancellationToken)?.ToData()));
+        FromData(AnalysisCache.Shared.GetOrCompute(file, AnalysisCache.Signature, () =>
+        {
+            using var bitmap = ImageDecoder.Decode(file.Path, DecodeSize, out bool complete, cancellationToken);
+            if (complete)
+            {
+                ReadabilityChecker.NoteDecoded(file);
+            }
+            return bitmap is null ? null : Compute(bitmap).ToData();
+        }));
 
     public static ImageSignature? Compute(string path, CancellationToken cancellationToken = default)
     {

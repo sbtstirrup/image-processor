@@ -28,7 +28,11 @@ public sealed partial record ImageQuality(int Width, int Height, double Sharpnes
     public static double? MeasureSharpness(Scanning.ImageFile file, CancellationToken cancellationToken = default) =>
         AnalysisCache.Shared.GetOrCompute<double?>(file, AnalysisCache.Sharpness, () =>
         {
-            using var bitmap = ImageDecoder.Decode(file.Path, DecodeSize, cancellationToken);
+            using var bitmap = ImageDecoder.Decode(file.Path, DecodeSize, out bool complete, cancellationToken);
+            if (complete)
+            {
+                ReadabilityChecker.NoteDecoded(file);
+            }
             return bitmap is null ? null : LaplacianVariance(bitmap);
         });
 

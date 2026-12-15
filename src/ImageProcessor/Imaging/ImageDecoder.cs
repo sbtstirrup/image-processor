@@ -14,15 +14,25 @@ public static class ImageDecoder
     /// <paramref name="maxDimension"/> pixels, with EXIF orientation applied.
     /// Returns null if the file cannot be decoded.
     /// </summary>
-    public static SKBitmap? Decode(string path, int maxDimension = 0, CancellationToken cancellationToken = default)
+    public static SKBitmap? Decode(string path, int maxDimension = 0, CancellationToken cancellationToken = default) =>
+        Decode(path, maxDimension, out _, cancellationToken);
+
+    /// <summary>
+    /// As <see cref="Decode(string, int, CancellationToken)"/>. <paramref name="complete"/> says
+    /// whether the whole image was there: a truncated file still gives a picture, of its top part.
+    /// </summary>
+    public static SKBitmap? Decode(string path, int maxDimension, out bool complete, CancellationToken cancellationToken = default)
     {
+        complete = false;
         using var stream = File.OpenRead(path);
         using var codec = SKCodec.Create(stream);
         if (codec is null)
         {
             // Not a format SkiaSharp reads (HEIC, TIFF): Windows may have a codec for it.
             stream.Dispose();
-            return WicDecoder.Decode(path, maxDimension, cancellationToken);
+            var viaWindows = WicDecoder.Decode(path, maxDimension, cancellationToken);
+            complete = viaWindows is not null;
+            return viaWindows;
         }
 
         cancellationToken.ThrowIfCancellationRequested();
@@ -48,6 +58,7 @@ public static class ImageDecoder
             bitmap.Dispose();
             return null;
         }
+        complete = result == SKCodecResult.Success && info.Width > 0 && info.Height > 0;
 
         if (cancellationToken.IsCancellationRequested)
         {

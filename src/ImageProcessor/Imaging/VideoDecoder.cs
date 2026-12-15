@@ -50,7 +50,16 @@ public static class VideoDecoder
         cancellationToken.ThrowIfCancellationRequested();
 
         var duration = clip.OriginalDuration;
-        var properties = clip.GetVideoEncodingProperties();
+        Windows.Media.MediaProperties.VideoEncodingProperties properties;
+        try
+        {
+            properties = clip.GetVideoEncodingProperties();
+        }
+        catch (Exception)
+        {
+            // A file with sound and no picture opens as a clip but has no video properties.
+            return null;
+        }
         int width = (int)properties.Width;
         int height = (int)properties.Height;
         double fps = properties.FrameRate.Denominator == 0 ? 0 : (double)properties.FrameRate.Numerator / properties.FrameRate.Denominator;
@@ -132,7 +141,16 @@ public static class VideoDecoder
         cancellationToken.ThrowIfCancellationRequested();
 
         var duration = clip.OriginalDuration;
-        var properties = clip.GetVideoEncodingProperties();
+        Windows.Media.MediaProperties.VideoEncodingProperties properties;
+        try
+        {
+            properties = clip.GetVideoEncodingProperties();
+        }
+        catch (Exception)
+        {
+            // A file with sound and no picture opens as a clip but has no video properties.
+            return null;
+        }
         int width = (int)properties.Width;
         int height = (int)properties.Height;
         double fps = properties.FrameRate.Denominator == 0 ? 0 : (double)properties.FrameRate.Numerator / properties.FrameRate.Denominator;
