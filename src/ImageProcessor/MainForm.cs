@@ -167,18 +167,42 @@ public partial class MainForm : Form
             },
             highlight: file => _similarShots?.Matches.TryGetValue(file, out var match) == true && match.IsSharpest);
 
-        // Each clip as its middle frame, split into those whose photo survives and the orphans.
+        // Each clip whose photo survives, as its middle frame.
         AddGalleryTab(livePhotosTabPage, "Live Photo Clips", "Live Photo clip", new Size(400, 400),
             () => _livePhotos is { } livePhotos
-                ? _files.Where(livePhotos.IsClip).OrderByDescending(f => livePhotos.Clips[f].PhotoPresent).ToList()
+                ? _files.Where(f => livePhotos.Clips.TryGetValue(f, out var clip) && clip.PhotoPresent).ToList()
                 : null,
-            file => _livePhotos?.Clips.TryGetValue(file, out var clip) == true
-                ? $"{Path.GetFileName(file.Path)}  ({VideoDecoder.FormatDuration(clip.Duration)})"
-                : Path.GetFileName(file.Path),
-            group: file => _livePhotos!.Clips[file].PhotoPresent
-                ? ("paired", "Clips whose photo is still present")
-                : ("orphaned", "Orphaned clips (photo no longer present)"));
+            ClipLabel);
+
+        // Clips with no photo, split by how sure the check is: those carrying Apple's Live Photo
+        // metadata, and those only inferred from length, name and folder, which may be videos.
+        AddGalleryTab(orphanClipsTabPage, "Orphaned Clips", "orphaned clip", new Size(400, 400),
+            () => _livePhotos is { } livePhotos
+                ? _files.Where(f => livePhotos.Clips.TryGetValue(f, out var clip) && !clip.PhotoPresent)
+                    .OrderByDescending(f => livePhotos.Clips[f].HasLivePhotoMarker).ToList()
+                : null,
+            ClipLabel,
+            group: file => _livePhotos!.Clips[file].HasLivePhotoMarker
+                ? ("confirmed", "Live Photo clips (confirmed by their metadata; photo no longer present)")
+                : ("unconfirmed", "May be ordinary videos (short, with no photo, but no Live Photo metadata)"));
+
+        // One section per reason. Most of these cannot be drawn, so the box is small; the few
+        // that the preview decoder copes with still show a picture.
+        AddGalleryTab(unreadableTabPage, "Unreadable", "unreadable file", new Size(240, 240),
+            () => _readability is { } readability
+                ? _files.Where(readability.IsUnreadable).OrderBy(f => readability.Problems[f], StringComparer.OrdinalIgnoreCase).ToList()
+                : null,
+            file => Path.GetFileName(file.Path),
+            group: file =>
+            {
+                string reason = _readability!.Problems[file];
+                return (reason, reason);
+            });
     }
+
+    private string ClipLabel(ImageFile file) => _livePhotos?.Clips.TryGetValue(file, out var clip) == true
+        ? $"{Path.GetFileName(file.Path)}  ({VideoDecoder.FormatDuration(clip.Duration)})"
+        : Path.GetFileName(file.Path);
 
     private void AddGalleryTab(TabPage page, string title, string noun, Size box, Func<List<ImageFile>?> wanted, Func<ImageFile, string> label,
         Func<ImageFile, (string Key, string Header)>? group = null, Func<ImageFile, bool>? highlight = null)
@@ -263,7 +287,7 @@ public partial class MainForm : Form
         if (selected.Count > 0)
         {
             statusLabel.Text = $"{selected.Count:N0} {tab.Noun}(s) selected ({FormatSize(selected.Sum(f => f.Length))}). Press Delete to move them to the Recycle Bin."
-                + (tab.Group is not null && selected.Count == 1
+                + (selected is [var only] && GroupOf(only) is not null
                     ? " F10 keeps only this one of its group, F12 keeps the whole group, Shift+Delete removes the whole group."
                     : "");
         }
@@ -557,7 +581,7 @@ public partial class MainForm : Form
         if (_livePhotos is not null)
         {
             Add("Live Photo clips", _livePhotos.ClipsWithPhoto);
-            Add("orphaned clips", _livePhotos.Clips.Where(kv => !kv.Value.PhotoPresent).Select(kv => kv.Key));
+            Add("orphaned clips", _livePhotos.ConfirmedOrphans);
         }
         if (_readability is not null)
         {
@@ -735,9 +759,11 @@ public partial class MainForm : Form
         }
 
         var withPhoto = report.ClipsWithPhoto.ToList();
-        int orphans = report.Clips.Count - withPhoto.Count;
-        var text = $"{report.Clips.Count:N0} Live Photo clip(s) found: {withPhoto.Count:N0} still have their photo ({FormatSize(withPhoto.Sum(f => f.Length))}, removable via File menu)";
-        text += orphans > 0 ? $", {orphans:N0} no longer do." : ".";
+        int confirmed = report.ConfirmedOrphans.Count();
+        int possibleVideos = report.PossibleVideos.Count();
+        var text = $"{report.Clips.Count:N0} short clip(s) found: {withPhoto.Count:N0} Live Photo clip(s) still have their photo ({FormatSize(withPhoto.Sum(f => f.Length))}, removable via File menu)";
+        text += confirmed > 0 ? $", {confirmed:N0} confirmed Live Photo clip(s) no longer do" : "";
+        text += possibleVideos > 0 ? $", {possibleVideos:N0} with no photo may be ordinary videos (see the Orphaned Clips tab)." : ".";
         if (report.VideosUnreadable > 0)
         {
             text += $" {report.VideosUnreadable:N0} video(s) could not be read.";
@@ -754,9 +780,13 @@ public partial class MainForm : Form
 
     private async void DeleteOrphanClipsMenuItem_Click(object? sender, EventArgs e)
     {
-        var clips = _livePhotos?.Clips.Where(kv => !kv.Value.PhotoPresent).Select(kv => kv.Key).ToList() ?? [];
+        var clips = _livePhotos?.ConfirmedOrphans.ToList() ?? [];
+        int possibleVideos = _livePhotos?.PossibleVideos.Count() ?? 0;
         await RemoveFilesAsync(clips, "orphaned Live Photo clips",
-            "These short clips have no matching photo any more, so there is nothing for them to accompany.");
+            "Their metadata confirms these are Live Photo clips, and they have no matching photo any more, so there is nothing for them to accompany."
+            + (possibleVideos > 0
+                ? $" {possibleVideos:N0} other short clip(s) with no photo may be ordinary videos and are left alone; review them in the Orphaned Clips tab."
+                : ""));
     }
 
     private async void DeleteDuplicateCopiesMenuItem_Click(object? sender, EventArgs e)
@@ -1531,7 +1561,7 @@ public partial class MainForm : Form
         findUnreadableMenuItem.Enabled = canAnalyse;
         findLivePhotosMenuItem.Enabled = !busy && _files.Any(f => f.IsVideo);
         deleteLivePhotoClipsMenuItem.Enabled = !busy && _livePhotos?.ClipsWithPhoto.Any() == true;
-        deleteOrphanClipsMenuItem.Enabled = !busy && _livePhotos?.Clips.Any(kv => !kv.Value.PhotoPresent) == true;
+        deleteOrphanClipsMenuItem.Enabled = !busy && _livePhotos?.ConfirmedOrphans.Any() == true;
         deleteDuplicateCopiesMenuItem.Enabled = !busy && _duplicates?.Groups.Count > 0;
         deleteHeicMenuItem.Enabled = !busy && _files.Any(IsHeic);
         moveToUploadMenuItem.Enabled = !busy && _files.Count > 0;

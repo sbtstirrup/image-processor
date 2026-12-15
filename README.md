@@ -46,9 +46,15 @@ A Windows Forms (.NET 10, Windows 10 SDK 19041 or later) desktop app for tidying
   reason in the status bar.
 - Find Live Photo clips (Analyse > Find Live Photo Clips, Ctrl+L): videos of 5 s or less that sit
   next to a still image with the same base name are flagged as that photo's Live Photo clip, tinted
-  amber. In a Google Takeout export (recognised by its JSON sidecars) a short clip with no sidecar
-  of its own is flagged as an orphaned clip whose photo is gone. File > Move Live Photo Clips to
-  Recycle Bin removes every clip whose photo is still present, after confirmation.
+  amber. A short clip with no photo is an orphan of one of two kinds. If its movie header carries
+  the metadata Apple writes only into a Live Photo's clip (the content identifier and still-image
+  time), it is a confirmed Live Photo clip whose photo is gone, whatever its name or folder.
+  Without that metadata it is reported as a clip that may be an ordinary video, and only when
+  the folder points that way: a Google Takeout export (recognised by its JSON sidecars) where the
+  clip has no sidecar of its own, or a folder where most short camera-named clips are paired.
+  Re-encoding (by a messaging app, say) strips the metadata, so its absence is not proof. File >
+  Move Live Photo Clips to Recycle Bin removes every clip whose photo is still present, after
+  confirmation.
 - Screenshots tab: every file flagged as a screenshot shown as a thumbnail up to 300 x 500 px, loaded in the
   background the first time the tab is opened. Select several with Ctrl or Shift click (Ctrl+A
   for all) and press Delete to move them to the Recycle Bin; one file goes straight away, several
@@ -64,13 +70,20 @@ A Windows Forms (.NET 10, Windows 10 SDK 19041 or later) desktop app for tidying
   can be compared side by side. The sharpest of each group comes first with a green frame. With
   one thumbnail selected, F10 keeps only that one of its group, F12 keeps the whole group and
   Shift+Delete removes the whole group, as in the Files tab.
-- Live Photo Clips tab: the same thumbnail view for every Live Photo clip, shown as its middle
-  frame with the duration, in two sections: clips whose photo is still present, and orphaned
-  clips. The photos themselves are not listed, so nothing here removes one.
+- Live Photo Clips tab: the same thumbnail view for every Live Photo clip whose photo is still
+  present, shown as its middle frame with the duration. The photos themselves are not listed, so
+  nothing here removes one.
+- Orphaned Clips tab: the same view for short clips with no photo, in two sections: Live Photo
+  clips confirmed by their metadata, and clips that may be ordinary videos and want a look before
+  they go.
+- Unreadable tab: the same thumbnail view for every file the readability check flagged, in one
+  section per reason (empty file, decode failed and so on). Most show "No preview" in a smaller
+  240 x 240 px box; any the preview decoder can still open show a picture.
 - "Show only flagged" hides files with no issue once an analysis has run.
 - Bulk removal from the File menu, each after a confirmation showing count and size: Move Duplicate
   Copies (every non-best member of every group), Move Live Photo Clips (clips whose photo is still
-  present), Move Orphaned Live Photo Clips, Move HEIC Files (every `.heic` file listed, whether
+  present), Move Orphaned Live Photo Clips (only those confirmed by their metadata; the
+  may-be-videos are left for the Orphaned Clips tab), Move HEIC Files (every `.heic` file listed, whether
   or not a JPEG of the same shot exists). Right-click a file in a duplicate or similar-shot
   group for "Keep this, move the others", which overrides the automatic choice. F10 (or File >
   Keep This, Move Rest of Group to Recycle Bin) does the same from the keyboard: it asks first

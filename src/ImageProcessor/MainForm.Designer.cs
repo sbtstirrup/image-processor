@@ -25,6 +25,8 @@ partial class MainForm
         similarShotsTabPage = new TabPage();
         duplicatesTabPage = new TabPage();
         livePhotosTabPage = new TabPage();
+        orphanClipsTabPage = new TabPage();
+        unreadableTabPage = new TabPage();
         menuStrip = new MenuStrip();
         fileMenuItem = new ToolStripMenuItem();
         openFolderMenuItem = new ToolStripMenuItem();
@@ -391,6 +393,8 @@ partial class MainForm
         viewTabControl.Controls.Add(duplicatesTabPage);
         viewTabControl.Controls.Add(similarShotsTabPage);
         viewTabControl.Controls.Add(livePhotosTabPage);
+        viewTabControl.Controls.Add(orphanClipsTabPage);
+        viewTabControl.Controls.Add(unreadableTabPage);
         viewTabControl.Dock = DockStyle.Fill;
         viewTabControl.Name = "viewTabControl";
         viewTabControl.SelectedIndexChanged += ViewTabControl_SelectedIndexChanged;
@@ -414,6 +418,18 @@ partial class MainForm
         livePhotosTabPage.Name = "livePhotosTabPage";
         livePhotosTabPage.Text = "Live Photo Clips";
         livePhotosTabPage.UseVisualStyleBackColor = true;
+        //
+        // orphanClipsTabPage
+        //
+        orphanClipsTabPage.Name = "orphanClipsTabPage";
+        orphanClipsTabPage.Text = "Orphaned Clips";
+        orphanClipsTabPage.UseVisualStyleBackColor = true;
+        //
+        // unreadableTabPage
+        //
+        unreadableTabPage.Name = "unreadableTabPage";
+        unreadableTabPage.Text = "Unreadable";
+        unreadableTabPage.UseVisualStyleBackColor = true;
         //
         // duplicatesTabPage
         //
@@ -491,6 +507,8 @@ partial class MainForm
     private TabPage similarShotsTabPage;
     private TabPage duplicatesTabPage;
     private TabPage livePhotosTabPage;
+    private TabPage orphanClipsTabPage;
+    private TabPage unreadableTabPage;
     private MenuStrip menuStrip;
     private ToolStripMenuItem fileMenuItem;
     private ToolStripMenuItem openFolderMenuItem;
