@@ -20,7 +20,9 @@ public static class ImageDecoder
         using var codec = SKCodec.Create(stream);
         if (codec is null)
         {
-            return null;
+            // Not a format SkiaSharp reads (HEIC, TIFF): Windows may have a codec for it.
+            stream.Dispose();
+            return WicDecoder.Decode(path, maxDimension, cancellationToken);
         }
 
         cancellationToken.ThrowIfCancellationRequested();
@@ -75,6 +77,23 @@ public static class ImageDecoder
         }
 
         return ApplyOrientation(bitmap, codec.EncodedOrigin);
+    }
+
+    /// <summary>
+    /// The stored pixel size of an image and, when SkiaSharp reads it, its format. The format
+    /// is null for one only Windows can decode. Null if nothing can open the file.
+    /// </summary>
+    public static (int Width, int Height, SKEncodedImageFormat? Format)? GetInfo(string path)
+    {
+        using (var stream = File.OpenRead(path))
+        using (var codec = SKCodec.Create(stream))
+        {
+            if (codec is not null)
+            {
+                return (codec.Info.Width, codec.Info.Height, codec.EncodedFormat);
+            }
+        }
+        return WicDecoder.GetSize(path) is { } size ? (size.Width, size.Height, null) : null;
     }
 
     /// <summary>

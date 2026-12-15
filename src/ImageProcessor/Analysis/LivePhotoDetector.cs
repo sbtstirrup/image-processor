@@ -254,7 +254,7 @@ public sealed class LivePhotoDetector
     public const int MinPairedForMajorityRule = 3;
 
     /// <summary>The still formats that can carry an Apple MakerNote.</summary>
-    private static readonly HashSet<string> IdentifierExtensions = new(StringComparer.OrdinalIgnoreCase) { ".jpg", ".jpeg", ".heic" };
+    private static readonly HashSet<string> IdentifierExtensions = new(StringComparer.OrdinalIgnoreCase) { ".jpg", ".jpeg", ".heic", ".heif" };
 
     /// <summary>True when the two files sit in the same folder under the same base name.</summary>
     public static bool SameName(ImageFile a, ImageFile b) => Key(a.Path) == Key(b.Path);

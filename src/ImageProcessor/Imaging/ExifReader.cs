@@ -46,7 +46,7 @@ public static class ExifReader
         Span<byte> header = stackalloc byte[4];
         if (stream.Read(header[..2]) != 2 || header[0] != 0xFF || header[1] != 0xD8)
         {
-            return null; // not a JPEG
+            return FindEmbeddedExif(stream); // not a JPEG
         }
 
         while (true)
@@ -80,6 +80,57 @@ public static class ExifReader
             stream.Seek(length, SeekOrigin.Current);
         }
     }
+
+    /// <summary>How much of a non-JPEG file is searched for its EXIF block.</summary>
+    private const int EmbeddedSearchBytes = 512 * 1024;
+
+    /// <summary>
+    /// Finds the EXIF block of a file that is not a JPEG. A TIFF is one from its first byte;
+    /// a HEIC carries the same "Exif" marker and TIFF header as a JPEG, near the front of the
+    /// file. What follows the header is returned, as much as was read.
+    /// </summary>
+    private static byte[]? FindEmbeddedExif(Stream stream)
+    {
+        stream.Position = 0;
+        var buffer = new byte[(int)Math.Min(EmbeddedSearchBytes, stream.Length)];
+        int read = stream.ReadAtLeast(buffer, buffer.Length, throwOnEndOfStream: false);
+        var data = buffer.AsSpan(0, read);
+        if (IsTiffHeader(data))
+        {
+            return data.ToArray();
+        }
+
+        int from = 0;
+        while (from < data.Length)
+        {
+            int found = data[from..].IndexOf("Exif\0\0"u8);
+            if (found < 0)
+            {
+                break;
+            }
+            int tiff = from + found + 6;
+            if (IsTiffHeader(data[tiff..]))
+            {
+                return data[tiff..].ToArray();
+            }
+            from = tiff;
+        }
+
+        // Some writers leave out the "Exif" marker: look for a TIFF header whose first
+        // directory follows it directly, which is how an EXIF block always starts.
+        foreach (var header in (ReadOnlySpan<byte[]>)["MM\0*\0\0\0\u0008"u8.ToArray(), "II*\0\u0008\0\0\0"u8.ToArray()])
+        {
+            int found = data.IndexOf(header);
+            if (found >= 0)
+            {
+                return data[found..].ToArray();
+            }
+        }
+        return null;
+    }
+
+    private static bool IsTiffHeader(ReadOnlySpan<byte> data) =>
+        data.Length >= 8 && (data[..4].SequenceEqual("II*\0"u8) || data[..4].SequenceEqual("MM\0*"u8));
 
     private static ExifInfo? Parse(byte[] tiff)
     {

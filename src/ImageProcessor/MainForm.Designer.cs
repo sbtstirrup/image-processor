@@ -42,6 +42,7 @@ partial class MainForm
         deleteOrphanClipsMenuItem = new ToolStripMenuItem();
         deleteDuplicateCopiesMenuItem = new ToolStripMenuItem();
         deleteHeicMenuItem = new ToolStripMenuItem();
+        deleteHeicWithJpegMenuItem = new ToolStripMenuItem();
         moveSeparator = new ToolStripSeparator();
         moveToUploadMenuItem = new ToolStripMenuItem();
         fileSeparator = new ToolStripSeparator();
@@ -97,7 +98,7 @@ partial class MainForm
         //
         // fileMenuItem
         //
-        fileMenuItem.DropDownItems.AddRange(new ToolStripItem[] { openFolderMenuItem, selectAllButBestMenuItem, deleteMenuItem, compareGroupMenuItem, keepThisFileMenuItem, keepGroupMenuItem, deleteGroupMenuItem, deleteDuplicateCopiesMenuItem, deleteLivePhotoClipsMenuItem, deleteOrphanClipsMenuItem, deleteHeicMenuItem, moveSeparator, moveToUploadMenuItem, fileSeparator, exitMenuItem });
+        fileMenuItem.DropDownItems.AddRange(new ToolStripItem[] { openFolderMenuItem, selectAllButBestMenuItem, deleteMenuItem, compareGroupMenuItem, keepThisFileMenuItem, keepGroupMenuItem, deleteGroupMenuItem, deleteDuplicateCopiesMenuItem, deleteLivePhotoClipsMenuItem, deleteOrphanClipsMenuItem, deleteHeicWithJpegMenuItem, deleteHeicMenuItem, moveSeparator, moveToUploadMenuItem, fileSeparator, exitMenuItem });
         fileMenuItem.Name = "fileMenuItem";
         fileMenuItem.Text = "&File";
         //
@@ -178,8 +179,14 @@ partial class MainForm
         // deleteHeicMenuItem
         //
         deleteHeicMenuItem.Name = "deleteHeicMenuItem";
-        deleteHeicMenuItem.Text = "Move &HEIC Files to Recycle Bin...";
+        deleteHeicMenuItem.Text = "Move All HEIC Files to Recycle Bin...";
         deleteHeicMenuItem.Click += DeleteHeicMenuItem_Click;
+        //
+        // deleteHeicWithJpegMenuItem
+        //
+        deleteHeicWithJpegMenuItem.Name = "deleteHeicWithJpegMenuItem";
+        deleteHeicWithJpegMenuItem.Text = "Move &HEIC Files That Have a JPEG to Recycle Bin...";
+        deleteHeicWithJpegMenuItem.Click += DeleteHeicWithJpegMenuItem_Click;
         //
         // moveSeparator
         //
@@ -562,6 +569,7 @@ partial class MainForm
     private ToolStripMenuItem deleteOrphanClipsMenuItem;
     private ToolStripMenuItem deleteDuplicateCopiesMenuItem;
     private ToolStripMenuItem deleteHeicMenuItem;
+    private ToolStripMenuItem deleteHeicWithJpegMenuItem;
     private ToolStripSeparator moveSeparator;
     private ToolStripMenuItem moveToUploadMenuItem;
     private ToolStripSeparator fileSeparator;

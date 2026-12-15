@@ -103,21 +103,22 @@ public sealed class ScreenshotDetector
     /// <summary>Measures one file, or returns null if it cannot be decoded.</summary>
     public static ScreenshotFeatures? Measure(string path, CancellationToken cancellationToken = default)
     {
-        SKEncodedImageFormat format;
-        int width, height;
-        using (var stream = File.OpenRead(path))
-        using (var codec = SKCodec.Create(stream))
+        if (ImageDecoder.GetInfo(path) is not { } info)
         {
-            if (codec is null)
-            {
-                return null;
-            }
-            format = codec.EncodedFormat;
-            width = codec.Info.Width;
-            height = codec.Info.Height;
+            return null;
         }
+        // Of the formats only Windows decodes, HEIC is the one phones produce; anything else
+        // (TIFF) is left unmeasured, since there is no format name to report for it.
+        string extension = Path.GetExtension(path);
+        bool heif = extension.Equals(".heic", StringComparison.OrdinalIgnoreCase) || extension.Equals(".heif", StringComparison.OrdinalIgnoreCase);
+        if (info.Format is null && !heif)
+        {
+            return null;
+        }
+        var format = info.Format ?? SKEncodedImageFormat.Heif;
+        int width = info.Width, height = info.Height;
 
-        var exif = format == SKEncodedImageFormat.Jpeg ? ExifReader.Read(path) : null;
+        var exif = format is SKEncodedImageFormat.Jpeg or SKEncodedImageFormat.Heif ? ExifReader.Read(path) : null;
 
         using var bitmap = ImageDecoder.Decode(path, ScreenshotFeatures.DecodeSize, cancellationToken);
         if (bitmap is null)

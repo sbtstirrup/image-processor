@@ -879,12 +879,48 @@ public partial class MainForm : Form
     }
 
     private static bool IsHeic(ImageFile file) =>
-        Path.GetExtension(file.Path).Equals(".heic", StringComparison.OrdinalIgnoreCase);
+        Path.GetExtension(file.Path) is var extension
+        && (extension.Equals(".heic", StringComparison.OrdinalIgnoreCase) || extension.Equals(".heif", StringComparison.OrdinalIgnoreCase));
+
+    private static bool IsJpeg(ImageFile file) =>
+        Path.GetExtension(file.Path) is var extension
+        && (extension.Equals(".jpg", StringComparison.OrdinalIgnoreCase) || extension.Equals(".jpeg", StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>
+    /// The HEIC files that have a JPEG of the same picture, so removing them loses nothing:
+    /// a JPEG of the same name in the same folder (how a phone export pairs them), or, once
+    /// the duplicate check has run, a JPEG in the same duplicate group.
+    /// </summary>
+    private List<ImageFile> HeicWithJpeg()
+    {
+        var jpegNames = _files.Where(IsJpeg)
+            .Select(f => Path.ChangeExtension(f.Path, null))
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        return _files.Where(IsHeic)
+            .Where(f => jpegNames.Contains(Path.ChangeExtension(f.Path, null))
+                || (_duplicates?.Matches.TryGetValue(f, out var match) == true && match.Group.Files.Any(IsJpeg)))
+            .ToList();
+    }
+
+    private async void DeleteHeicWithJpegMenuItem_Click(object? sender, EventArgs e)
+    {
+        var twins = HeicWithJpeg();
+        int alone = _files.Count(IsHeic) - twins.Count;
+        await RemoveFilesAsync(twins, "HEIC files that have a JPEG",
+            "Each has a JPEG of the same picture: one with the same name beside it"
+            + (_duplicates is not null ? ", or one the duplicate check grouped it with" : "")
+            + ". The JPEGs are kept."
+            + (alone > 0 ? $" {alone:N0} HEIC file(s) with no JPEG are left alone." : "")
+            + (_duplicates is null ? " Run Find Duplicates first to also catch JPEG copies under a different name." : ""));
+    }
 
     private async void DeleteHeicMenuItem_Click(object? sender, EventArgs e)
     {
-        await RemoveFilesAsync(_files.Where(IsHeic).ToList(), "HEIC files",
-            "Every .heic file in the scanned folder and its subfolders is moved, whether or not it has a JPEG counterpart.");
+        var all = _files.Where(IsHeic).ToList();
+        int alone = all.Count - HeicWithJpeg().Count;
+        await RemoveFilesAsync(all, "HEIC files",
+            "Every .heic file in the scanned folder and its subfolders is moved, whether or not it has a JPEG counterpart."
+            + (alone > 0 ? $" {alone:N0} of them have no JPEG, so those pictures would be gone." : ""));
     }
 
     private async void KeepThisMenuItem_Click(object? sender, EventArgs e)
@@ -1709,6 +1745,7 @@ public partial class MainForm : Form
         deleteOrphanClipsMenuItem.Enabled = !busy && _livePhotos?.ConfirmedOrphans.Any() == true;
         deleteDuplicateCopiesMenuItem.Enabled = !busy && _duplicates?.Groups.Count > 0;
         deleteHeicMenuItem.Enabled = !busy && _files.Any(IsHeic);
+        deleteHeicWithJpegMenuItem.Enabled = !busy && _files.Any(IsHeic) && HeicWithJpeg().Count > 0;
         moveToUploadMenuItem.Enabled = !busy && _files.Count > 0;
         // Delete and the group commands follow the visible tab.
         var galleryTab = ActiveGalleryTab;

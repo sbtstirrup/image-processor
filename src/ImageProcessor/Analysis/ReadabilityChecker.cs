@@ -58,9 +58,18 @@ public sealed class ReadabilityChecker
         using var codec = SKCodec.Create(stream);
         if (codec is null)
         {
-            return IdentifyContainer(head) is { } container
-                ? $"{container} is not supported"
-                : "Not a recognised image format";
+            // HEIC and TIFF go through Windows' own codecs, as the preview does.
+            using var viaWindows = WicDecoder.Decode(path, ProbeSize, cancellationToken);
+            if (viaWindows is not null)
+            {
+                return null;
+            }
+            return IdentifyContainer(head) switch
+            {
+                "HEIC" => "HEIC cannot be decoded (needs the HEIF Image and HEVC Video Extensions from the Microsoft Store)",
+                { } container => $"{container} is not supported",
+                null => "Not a recognised image format",
+            };
         }
 
         var info = codec.Info;

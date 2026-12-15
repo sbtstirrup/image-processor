@@ -35,17 +35,11 @@ public sealed partial record ImageQuality(int Width, int Height, double Sharpnes
     /// <summary>Returns the quality of a file, or null if it cannot be decoded.</summary>
     public static ImageQuality? Measure(string path, long fileSize, CancellationToken cancellationToken = default)
     {
-        int width, height;
-        using (var stream = File.OpenRead(path))
-        using (var codec = SKCodec.Create(stream))
+        if (ImageDecoder.GetInfo(path) is not { } info)
         {
-            if (codec is null)
-            {
-                return null;
-            }
-            width = codec.Info.Width;
-            height = codec.Info.Height;
+            return null;
         }
+        int width = info.Width, height = info.Height;
 
         using var bitmap = ImageDecoder.Decode(path, DecodeSize, cancellationToken);
         if (bitmap is null)

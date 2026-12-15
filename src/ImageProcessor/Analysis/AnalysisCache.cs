@@ -16,14 +16,14 @@ public sealed class AnalysisCache
 {
     // Measurement kinds. The suffix is a version: bump it when the way a value is computed
     // changes, and the old values are simply never asked for again.
-    public const string Signature = "signature.1";
-    public const string CaptureTime = "captureTime.1";
-    public const string CaptureDate = "captureDate.1";
+    public const string Signature = "signature.2";
+    public const string CaptureTime = "captureTime.2";
+    public const string CaptureDate = "captureDate.2";
     public const string ContentHash = "sha256.1";
-    public const string Quality = "quality.1";
-    public const string Sharpness = "sharpness.1";
-    public const string Screenshot = "screenshot.1";
-    public const string Readability = "readability.1";
+    public const string Quality = "quality.2";
+    public const string Sharpness = "sharpness.2";
+    public const string Screenshot = "screenshot.2";
+    public const string Readability = "readability.2";
     public const string VideoDuration = "videoDuration.1";
     public const string LivePhotoClip = "livePhotoClip.1";
     public const string PhotoIdentifier = "photoIdentifier.1";

@@ -40,7 +40,7 @@ A Windows Forms (.NET 10, Windows 10 SDK 19041 or later) desktop app for tidying
   tinted blue. Filtered app selfies (e.g. Snapchat saves) are not flagged; photos with blown-out
   flat backgrounds are excluded by the hard-edge requirement.
 - Find unreadable images (Analyse > Find Unreadable Images, Ctrl+U): tries to decode every file
-  the way the preview does and flags the ones that fail, with a reason (HEIC or TIFF not supported,
+  the way the preview does and flags the ones that fail, with a reason (HEIC with no Windows codec,
   empty, truncated, corrupt, not an image; for videos, not a recognised container or a codec Media
   Foundation cannot decode). Flagged rows are greyed. Selecting an unreadable file also shows the
   reason in the status bar.
@@ -113,8 +113,10 @@ A Windows Forms (.NET 10, Windows 10 SDK 19041 or later) desktop app for tidying
 - Bulk removal from the File menu, each after a confirmation showing count and size: Move Duplicate
   Copies (every non-best member of every group), Move Live Photo Clips (clips whose photo is still
   present), Move Orphaned Live Photo Clips (only those confirmed by their metadata; the
-  may-be-videos are left for the Orphaned Clips tab), Move HEIC Files (every `.heic` file listed, whether
-  or not a JPEG of the same shot exists). Right-click a file in a duplicate or similar-shot
+  may-be-videos are left for the Orphaned Clips tab), Move HEIC Files That Have a JPEG (a HEIC
+  with a JPEG of the same name beside it or, once Find Duplicates has run, a JPEG in its
+  duplicate group; HEICs with no JPEG are left alone), Move All HEIC Files (every `.heic` and
+  `.heif` file, with a warning of how many have no JPEG). Right-click a file in a duplicate or similar-shot
   group for "Keep this, move the others", which overrides the automatic choice. F10 (or File >
   Keep This, Move Rest of Group to Recycle Bin) does the same from the keyboard: it asks first
   (Enter confirms) and then selects the next file in the list.
@@ -168,6 +170,7 @@ dotnet run --project src/ImageProcessor -- "C:\Photos"
 - `src/ImageProcessor/MainForm.cs` - main window logic (folder scan, preview)
 - `src/ImageProcessor/MainForm.Designer.cs` - main window layout
 - `src/ImageProcessor/CompareForm.cs` - side-by-side compare view for a group, with zoom and pan shared across the pictures
+- `src/ImageProcessor/Imaging/WicDecoder.cs` - Windows Imaging Component fallback decoder for HEIC/HEIF and TIFF
 - `src/ImageProcessor/ThumbnailGallery.cs` - owner-drawn, multi-select thumbnail grid used by the Screenshots and Blurry tabs
 - `src/ImageProcessor/Scanning/FolderScanner.cs` - background recursive file enumeration, reported in batches
 - `src/ImageProcessor/Imaging/ImageDecoder.cs` - SkiaSharp decoding (downscaled, orientation-corrected) and GDI+ conversion
@@ -193,5 +196,5 @@ dotnet run --project src/ImageProcessor -- "C:\Photos"
 
 ## Dependencies
 
-- [SkiaSharp](https://github.com/mono/SkiaSharp) (MIT) for image decoding and pixel access. Decodes JPEG, PNG, GIF, BMP and WebP; TIFF and HEIC files are listed but cannot be previewed or analysed yet.
+- [SkiaSharp](https://github.com/mono/SkiaSharp) (MIT) for image decoding and pixel access. Decodes JPEG, PNG, GIF, BMP and WebP.
 - Windows Media Foundation (built into Windows 10/11) for video, via the `Windows.Media.Editing` WinRT API. Opens MP4, M4V, MOV, AVI, WMV and MKV subject to the codecs installed.
