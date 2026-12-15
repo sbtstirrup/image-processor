@@ -18,6 +18,7 @@ public sealed class AnalysisCache
     // changes, and the old values are simply never asked for again.
     public const string Signature = "signature.1";
     public const string CaptureTime = "captureTime.1";
+    public const string CaptureDate = "captureDate.1";
     public const string ContentHash = "sha256.1";
     public const string Quality = "quality.1";
     public const string Sharpness = "sharpness.1";

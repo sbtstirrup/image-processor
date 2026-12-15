@@ -33,6 +33,7 @@ public partial class MainForm : Form
     private ScreenshotReport? _screenshots;
     private ReadabilityReport? _readability;
     private LivePhotoReport? _livePhotos;
+    private DateReport? _dates;
     private Font? _bestFont;
 
     private string? _currentFolder;
@@ -185,6 +186,22 @@ public partial class MainForm : Form
             group: file => _livePhotos!.Clips[file].HasLivePhotoMarker
                 ? ("confirmed", "Live Photo clips (confirmed by their metadata; photo no longer present)")
                 : ("unconfirmed", "May be ordinary videos (short, with no photo, but no Live Photo metadata)"));
+
+        // One section per kind of date problem, each file labelled with the date it has or would get.
+        AddGalleryTab(dateProblemsTabPage, "Date Problems", "date-problem file", new Size(300, 300),
+            () => _dates is { } dates
+                ? _files.Where(dates.HasProblem).OrderBy(f => dates.Problems[f].Kind).ThenBy(f => dates.Problems[f].Date).ToList()
+                : null,
+            file => _dates?.Problems.TryGetValue(file, out var problem) == true && problem.Date is { } date
+                ? $"{Path.GetFileName(file.Path)}  ({date:yyyy-MM-dd})"
+                : Path.GetFileName(file.Path),
+            group: file => _dates!.Problems[file].Kind switch
+            {
+                DateProblemKind.NoDate => ("none", "No capture date: would be filed under Undated"),
+                DateProblemKind.Inferred => ("inferred", "No capture date: would be dated by neighbouring camera numbers"),
+                DateProblemKind.Implausible => ("implausible", "Implausible capture date"),
+                _ => ("misfiled", "In a Year\\Month folder for a different month"),
+            });
 
         // One section per reason. Most of these cannot be drawn, so the box is small; the few
         // that the preview decoder copes with still show a picture.
@@ -450,6 +467,7 @@ public partial class MainForm : Form
         _screenshots = null;
         _readability = null;
         _livePhotos = null;
+        _dates = null;
         onlyFlaggedCheckBox.Checked = false;
         RefreshList();
         ClearPreview();
@@ -548,6 +566,7 @@ public partial class MainForm : Form
             steps.Add(FindBlurryAsync);
             steps.Add(FindScreenshotsAsync);
             steps.Add(FindUnreadableAsync);
+            steps.Add(FindDateProblemsAsync); // after the Live Photo step, whose pairs it uses
 
             for (int i = 0; i < steps.Count; i++)
             {
@@ -775,6 +794,42 @@ public partial class MainForm : Form
             statusLabel.Text = DescribeLivePhotos(report);
         },
         imagesOnly: false);
+
+    private async void FindDateProblemsMenuItem_Click(object? sender, EventArgs e) => await FindDateProblemsAsync();
+
+    private Task<bool> FindDateProblemsAsync(string prefix = "") => RunAnalysisAsync(
+        prefix + "Checking capture dates",
+        (progress, token) => new DateChecker().AnalyseAsync(_files.ToArray(), _livePhotos, progress, token),
+        report =>
+        {
+            _dates = report;
+            RefreshList();
+            statusLabel.Text = DescribeDates(report);
+        },
+        imagesOnly: false);
+
+    private static string DescribeDates(DateReport report)
+    {
+        if (report.Problems.Count == 0)
+        {
+            return $"All {report.FilesAnalysed:N0} file(s) have a usable capture date.";
+        }
+
+        var parts = new List<string>();
+        void Add(DateProblemKind kind, string text)
+        {
+            int count = report.Count(kind);
+            if (count > 0)
+            {
+                parts.Add($"{count:N0} {text}");
+            }
+        }
+        Add(DateProblemKind.NoDate, "with no date");
+        Add(DateProblemKind.Inferred, "datable only by their neighbours");
+        Add(DateProblemKind.Implausible, "with an implausible date");
+        Add(DateProblemKind.Misfiled, "in the wrong month's folder");
+        return $"{report.Problems.Count:N0} of {report.FilesAnalysed:N0} file(s) have a date problem: {string.Join(", ", parts)}. See the Date Problems tab.";
+    }
 
     private static string DescribeLivePhotos(LivePhotoReport report)
     {
@@ -1211,7 +1266,8 @@ public partial class MainForm : Form
         || _blur?.IsBlurry(file, _settings.BlurThreshold) == true
         || _screenshots?.IsScreenshot(file) == true
         || _readability?.IsUnreadable(file) == true
-        || _livePhotos?.IsClip(file) == true;
+        || _livePhotos?.IsClip(file) == true
+        || _dates?.HasProblem(file) == true;
 
     private static void RecycleFile(string path) =>
         Microsoft.VisualBasic.FileIO.FileSystem.DeleteFile(
@@ -1227,6 +1283,7 @@ public partial class MainForm : Form
         _screenshots = _screenshots?.Without(file);
         _readability = _readability?.Without(file);
         _livePhotos = _livePhotos?.Without(file);
+        _dates = _dates?.Without(file);
     }
 
     private static string DescribeScreenshots(ScreenshotReport report)
@@ -1409,8 +1466,9 @@ public partial class MainForm : Form
         var screenshots = _screenshots;
         var readability = _readability;
         var livePhotos = _livePhotos;
+        var dates = _dates;
         double threshold = _settings.BlurThreshold;
-        bool hasResults = duplicates is not null || similarShots is not null || blur is not null || screenshots is not null || readability is not null || livePhotos is not null;
+        bool hasResults = duplicates is not null || similarShots is not null || blur is not null || screenshots is not null || readability is not null || livePhotos is not null || dates is not null;
         bool onlyFlagged = onlyFlaggedCheckBox.Checked && hasResults;
 
         imageListView.BeginUpdate();
@@ -1432,6 +1490,7 @@ public partial class MainForm : Form
             if (blurry) issues.Add("Blurry");
             if (screenshot) issues.Add("Screenshot");
             if (unreadable) issues.Add($"Unreadable: {reason}");
+            if (dates?.Problems.TryGetValue(file, out var dateProblem) == true) issues.Add(dateProblem.Description);
             return issues;
         }
 
@@ -1498,7 +1557,7 @@ public partial class MainForm : Form
             var issues = CommonIssues(file, out bool blurry, out bool screenshot, out bool unreadable);
             LivePhotoClip? clip = null;
             bool livePhoto = livePhotos?.Clips.TryGetValue(file, out clip) == true;
-            if (onlyFlagged && !blurry && !screenshot && !unreadable && !livePhoto)
+            if (onlyFlagged && !blurry && !screenshot && !unreadable && !livePhoto && dates?.HasProblem(file) != true)
             {
                 continue;
             }
@@ -1645,6 +1704,7 @@ public partial class MainForm : Form
         findScreenshotsMenuItem.Enabled = canAnalyse;
         findUnreadableMenuItem.Enabled = canAnalyse;
         findLivePhotosMenuItem.Enabled = !busy && _files.Any(f => f.IsVideo);
+        findDateProblemsMenuItem.Enabled = canAnalyse;
         deleteLivePhotoClipsMenuItem.Enabled = !busy && _livePhotos?.ClipsWithPhoto.Any() == true;
         deleteOrphanClipsMenuItem.Enabled = !busy && _livePhotos?.ConfirmedOrphans.Any() == true;
         deleteDuplicateCopiesMenuItem.Enabled = !busy && _duplicates?.Groups.Count > 0;

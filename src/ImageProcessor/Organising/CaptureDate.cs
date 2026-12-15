@@ -12,6 +12,17 @@ namespace ImageProcessor.Organising;
 /// property system (image DateTaken, video DateEncoded). File timestamps are
 /// deliberately not used: an export sets them to the export time.
 /// </summary>
+public enum CaptureDateSource
+{
+    None,
+    Exif,
+    Sidecar,
+    WindowsProperty,
+}
+
+/// <summary>A file's capture date and where it was read from; no date and <see cref="CaptureDateSource.None"/> when nothing records one.</summary>
+public sealed record ResolvedDate(DateTime? Date, CaptureDateSource Source);
+
 public static class CaptureDate
 {
     /// <summary>Google Takeout sidecar name suffixes, including the truncated variants it produces for long names.</summary>
@@ -45,22 +56,27 @@ public static class CaptureDate
     public static DateTime? GetFromMetadataCached(ImageFile file) =>
         Analysis.AnalysisCache.Shared.GetOrCompute(file, Analysis.AnalysisCache.CaptureTime, () => GetFromMetadata(file));
 
-    public static async Task<DateTime?> GetAsync(ImageFile file)
+    public static async Task<DateTime?> GetAsync(ImageFile file) => (await ResolveAsync(file)).Date;
+
+    /// <summary>The capture date from the first source that has one, and which source that was.</summary>
+    public static async Task<ResolvedDate> ResolveAsync(ImageFile file)
     {
         if (!file.IsVideo)
         {
             if (ParseExif(ExifReader.Read(file.Path)?.DateTimeOriginal) is { } exif)
             {
-                return exif;
+                return new ResolvedDate(exif, CaptureDateSource.Exif);
             }
         }
 
         if (ReadSidecar(file.Path) is { } sidecar)
         {
-            return sidecar;
+            return new ResolvedDate(sidecar, CaptureDateSource.Sidecar);
         }
 
-        return await ReadWindowsPropertyAsync(file);
+        return await ReadWindowsPropertyAsync(file) is { } property
+            ? new ResolvedDate(property, CaptureDateSource.WindowsProperty)
+            : new ResolvedDate(null, CaptureDateSource.None);
     }
 
     /// <summary>EXIF dates look like "2018:04:20 16:47:21".</summary>

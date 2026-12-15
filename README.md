@@ -61,6 +61,13 @@ A Windows Forms (.NET 10, Windows 10 SDK 19041 or later) desktop app for tidying
   Re-encoding (by a messaging app, say) strips the metadata, so its absence is not proof. File >
   Move Live Photo Clips to Recycle Bin removes every clip whose photo is still present, after
   confirmation.
+- Check capture dates (Analyse > Find Date Problems, also part of Run All): reads each file's
+  date the way the move to the upload folder will, and flags the ones it cannot file with
+  confidence, in four kinds: no date at all (would go to "Undated"); no date of its own but
+  datable from neighbouring camera numbers; an implausible date (before 1995, the sign of a
+  camera clock never set, or in the future); and a file already in a Year\Month folder for a
+  different month than it was taken. A Live Photo clip takes its photo's date. The Date Problems
+  tab shows them by kind, and the move dialog counts them among the files still flagged.
 - Screenshots tab: every file flagged as a screenshot shown as a thumbnail up to 300 x 500 px, loaded in the
   background the first time the tab is opened. Select several with Ctrl or Shift click (Ctrl+A
   for all) and press Delete to move them to the Recycle Bin; one file goes straight away, several
@@ -173,6 +180,7 @@ dotnet run --project src/ImageProcessor -- "C:\Photos"
 - `src/ImageProcessor/Analysis/BlurDetector.cs` - per-file sharpness scores, `BlurReport` model
 - `src/ImageProcessor/Analysis/ScreenshotDetector.cs` - flatness/hard-edge/EXIF/dimension features and the screenshot rule
 - `src/ImageProcessor/Analysis/ReadabilityChecker.cs` - decode probe with failure reasons, `ReadabilityReport` model
+- `src/ImageProcessor/Analysis/DateChecker.cs` - capture-date check: missing, inferred, implausible and misfiled dates, `DateReport` model
 - `src/ImageProcessor/Analysis/LivePhotoDetector.cs` - Live Photo companion clip matching by content identifier, name, duration and Takeout sidecars
 - `src/ImageProcessor/Analysis/LivePhotoIdentifier.cs` - reads the content identifier from a clip's QuickTime metadata and a still's Apple MakerNote
 - `src/ImageProcessor/Imaging/ExifReader.cs` - minimal JPEG EXIF reader (make, model, software, exposure, date, sub-second)

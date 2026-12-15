@@ -71,7 +71,7 @@ public sealed class OrganiseDialog : Form
             Size = new Size(496, 36),
             ForeColor = flaggedCount > 0 ? Color.FromArgb(150, 60, 0) : SystemColors.ControlText,
             Text = flaggedCount > 0
-                ? $"Note: {flaggedCount:N0} file(s) are still flagged (duplicate, blurry, screenshot, unreadable or Live Photo clip) and will be moved too. Cancel to deal with them first."
+                ? $"Note: {flaggedCount:N0} file(s) are still flagged (duplicate, blurry, screenshot, unreadable, Live Photo clip or date problem) and will be moved too. Cancel to deal with them first."
                 : "Nothing in the list is flagged.",
         };
 

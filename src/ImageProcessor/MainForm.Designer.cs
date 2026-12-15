@@ -58,6 +58,8 @@ partial class MainForm
         findScreenshotsMenuItem = new ToolStripMenuItem();
         findUnreadableMenuItem = new ToolStripMenuItem();
         findLivePhotosMenuItem = new ToolStripMenuItem();
+        findDateProblemsMenuItem = new ToolStripMenuItem();
+        dateProblemsTabPage = new TabPage();
         analyseSeparator = new ToolStripSeparator();
         blurThresholdMenuItem = new ToolStripMenuItem();
         clearCacheMenuItem = new ToolStripMenuItem();
@@ -231,7 +233,7 @@ partial class MainForm
         //
         // analyseMenuItem
         //
-        analyseMenuItem.DropDownItems.AddRange(new ToolStripItem[] { runAllMenuItem, runAllSeparator, findDuplicatesMenuItem, findSimilarShotsMenuItem, findBlurryMenuItem, findScreenshotsMenuItem, findUnreadableMenuItem, findLivePhotosMenuItem, analyseSeparator, blurThresholdMenuItem, clearCacheMenuItem });
+        analyseMenuItem.DropDownItems.AddRange(new ToolStripItem[] { runAllMenuItem, runAllSeparator, findDuplicatesMenuItem, findSimilarShotsMenuItem, findBlurryMenuItem, findScreenshotsMenuItem, findUnreadableMenuItem, findLivePhotosMenuItem, findDateProblemsMenuItem, analyseSeparator, blurThresholdMenuItem, clearCacheMenuItem });
         analyseMenuItem.Name = "analyseMenuItem";
         analyseMenuItem.Text = "&Analyse";
         //
@@ -287,6 +289,12 @@ partial class MainForm
         findLivePhotosMenuItem.ShortcutKeys = Keys.Control | Keys.L;
         findLivePhotosMenuItem.Text = "Find &Live Photo Clips";
         findLivePhotosMenuItem.Click += FindLivePhotosMenuItem_Click;
+        //
+        // findDateProblemsMenuItem
+        //
+        findDateProblemsMenuItem.Name = "findDateProblemsMenuItem";
+        findDateProblemsMenuItem.Text = "Find Date &Problems";
+        findDateProblemsMenuItem.Click += FindDateProblemsMenuItem_Click;
         //
         // analyseSeparator
         //
@@ -418,6 +426,7 @@ partial class MainForm
         viewTabControl.Controls.Add(livePhotosTabPage);
         viewTabControl.Controls.Add(orphanClipsTabPage);
         viewTabControl.Controls.Add(unreadableTabPage);
+        viewTabControl.Controls.Add(dateProblemsTabPage);
         viewTabControl.Dock = DockStyle.Fill;
         viewTabControl.Name = "viewTabControl";
         viewTabControl.SelectedIndexChanged += ViewTabControl_SelectedIndexChanged;
@@ -447,6 +456,12 @@ partial class MainForm
         orphanClipsTabPage.Name = "orphanClipsTabPage";
         orphanClipsTabPage.Text = "Orphaned Clips";
         orphanClipsTabPage.UseVisualStyleBackColor = true;
+        //
+        // dateProblemsTabPage
+        //
+        dateProblemsTabPage.Name = "dateProblemsTabPage";
+        dateProblemsTabPage.Text = "Date Problems";
+        dateProblemsTabPage.UseVisualStyleBackColor = true;
         //
         // unreadableTabPage
         //
@@ -563,6 +578,8 @@ partial class MainForm
     private ToolStripMenuItem findScreenshotsMenuItem;
     private ToolStripMenuItem findUnreadableMenuItem;
     private ToolStripMenuItem findLivePhotosMenuItem;
+    private ToolStripMenuItem findDateProblemsMenuItem;
+    private TabPage dateProblemsTabPage;
     private ToolStripSeparator analyseSeparator;
     private ToolStripMenuItem blurThresholdMenuItem;
     private ToolStripMenuItem clearCacheMenuItem;

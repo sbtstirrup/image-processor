@@ -100,7 +100,7 @@ public static class PhotoOrganiser
     /// using the nearer neighbour, provided it is within <see cref="MaxNeighbourDistance"/>.
     /// Returns which entries were filled this way.
     /// </summary>
-    private static bool[] InferFromNeighbours(IReadOnlyList<ImageFile> files, DateTime?[] dates)
+    public static bool[] InferFromNeighbours(IReadOnlyList<ImageFile> files, DateTime?[] dates)
     {
         var inferred = new bool[files.Count];
 
