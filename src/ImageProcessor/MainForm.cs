@@ -150,7 +150,7 @@ public partial class MainForm : Form
             group: file =>
             {
                 var g = _duplicates!.Matches[file].Group;
-                string kind = g.Kind == DuplicateKind.Exact ? "exact copies" : "similar images";
+                string kind = g.Kind == DuplicateKind.Exact ? "exact copies" : g.Files.All(f => f.IsVideo) ? "similar videos" : "similar images";
                 return ($"{g.Id}", $"Duplicate group {g.Id}: {g.Files.Count} {kind}");
             },
             highlight: file => _duplicates?.Matches.TryGetValue(file, out var match) == true && match.IsBest);
@@ -1535,7 +1535,7 @@ public partial class MainForm : Form
             // Grouped files first, in rank order (best first), so the ranking is visible.
             foreach (var group in duplicates.Groups)
             {
-                string kind = group.Kind == DuplicateKind.Exact ? "exact copies" : "similar images";
+                string kind = group.Kind == DuplicateKind.Exact ? "exact copies" : group.Files.All(f => f.IsVideo) ? "similar videos" : "similar images";
                 var listGroup = new ListViewGroup($"Duplicate group {group.Id}: {group.Files.Count} {kind}");
                 imageListView.Groups.Add(listGroup);
 
@@ -1546,7 +1546,7 @@ public partial class MainForm : Form
                     var issues = CommonIssues(file, out bool blurry, out bool screenshot, out bool unreadable);
                     issues.Insert(0, match.Describe());
 
-                    var item = CreateItem(file, issues, match.Quality?.Sharpness ?? SharpnessOf(blur, file), DescribeDuplicate(match));
+                    var item = CreateItem(file, issues, (file.IsVideo ? null : match.Quality?.Sharpness) ?? SharpnessOf(blur, file), DescribeDuplicate(match, file.IsVideo));
                     item.Group = listGroup;
                     Style(item, best: match.IsBest, blurry, screenshot, unreadable, livePhoto: false, similarShot: false);
                     items.Add(item);
@@ -1661,13 +1661,14 @@ public partial class MainForm : Form
     }
 
     /// <summary>Quality-column detail for a duplicate: size, sharpness, why it lost, and how it differs from the best copy.</summary>
-    private static string? DescribeDuplicate(DuplicateMatch match)
+    private static string? DescribeDuplicate(DuplicateMatch match, bool isVideo)
     {
         var parts = new List<string>(3);
         if (match.Quality is { } quality)
         {
-            parts.Add($"{quality.Width}x{quality.Height}, sharpness {quality.Sharpness:0}");
-            if (!match.IsBest && quality.DescribeWeaknesses() is { Length: > 0 } weaknesses)
+            // A video has a frame size but no sharpness score or camera EXIF to report.
+            parts.Add(isVideo ? $"{quality.Width}x{quality.Height}" : $"{quality.Width}x{quality.Height}, sharpness {quality.Sharpness:0}");
+            if (!isVideo && !match.IsBest && quality.DescribeWeaknesses() is { Length: > 0 } weaknesses)
             {
                 parts.Add(weaknesses);
             }

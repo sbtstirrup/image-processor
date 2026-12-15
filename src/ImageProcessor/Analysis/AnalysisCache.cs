@@ -20,11 +20,12 @@ public sealed class AnalysisCache
     public const string CaptureTime = "captureTime.2";
     public const string CaptureDate = "captureDate.2";
     public const string ContentHash = "sha256.1";
-    public const string Quality = "quality.2";
+    public const string Quality = "quality.3";
     public const string Sharpness = "sharpness.2";
     public const string Screenshot = "screenshot.2";
     public const string Readability = "readability.2";
     public const string VideoDuration = "videoDuration.1";
+    public const string VideoSignature = "videoSignature.1";
     public const string LivePhotoClip = "livePhotoClip.1";
     public const string PhotoIdentifier = "photoIdentifier.1";
 

@@ -13,7 +13,7 @@ A Windows Forms (.NET 10, Windows 10 SDK 19041 or later) desktop app for tidying
 - Preview the selected video as its middle frame with a caption showing duration, size and frame
   rate. Frames come from Windows Media Foundation through the WinRT media editing API, so the
   codecs installed on the machine are used (H.264 built in, HEVC via the Windows extension) and
-  nothing extra is bundled. Videos take part in the duplicate check (exact copies only), the
+  nothing extra is bundled. Videos take part in the duplicate check (exact and re-encoded copies), the
   unreadable check and Live Photo detection; blur and screenshot detection are image-only.
 - Find duplicates (Analyse > Find Duplicates, Ctrl+D): exact copies by SHA-256; near-duplicates
   by two independent perceptual hashes that must both agree (dHash within 8 bits and a DCT pHash
@@ -68,6 +68,12 @@ A Windows Forms (.NET 10, Windows 10 SDK 19041 or later) desktop app for tidying
   camera clock never set, or in the future); and a file already in a Year\Month folder for a
   different month than it was taken. A Live Photo clip takes its photo's date. The Date Problems
   tab shows them by kind, and the move dialog counts them among the files still flagged.
+- Duplicate videos are found beyond exact copies: two videos are grouped when their lengths
+  agree (within half a second, or 2% for long ones) and the frames at 20%, 50% and 80% of the
+  way through look the same, so a copy that was resized, re-encoded or sent through a messaging
+  app is matched to its original. Blank frames are ignored, and at least two frames with
+  something in them must agree. The larger frame size ranks as the best copy. Two Live Photo
+  clips that carry different content identifiers are never matched, however alike they look.
 - Screenshots tab: every file flagged as a screenshot shown as a thumbnail up to 300 x 500 px, loaded in the
   background the first time the tab is opened. Select several with Ctrl or Shift click (Ctrl+A
   for all) and press Delete to move them to the Recycle Bin; one file goes straight away, several
@@ -177,6 +183,7 @@ dotnet run --project src/ImageProcessor -- "C:\Photos"
 - `src/ImageProcessor/Analysis/AnalysisCache.cs` - per-file measurement cache on disk, keyed by path, size and modified time
 - `src/ImageProcessor/Analysis/PerceptualHash.cs` - 64-bit dHash and Hamming distance
 - `src/ImageProcessor/Analysis/ImageSignature.cs` - dHash + DCT pHash under all eight rotations/mirrors, and their comparison
+- `src/ImageProcessor/Analysis/VideoSignature.cs` - a video's length and the perceptual hashes of three of its frames, for near-duplicate matching
 - `src/ImageProcessor/Analysis/ImageQuality.cs` - EXIF, resolution, name, sharpness and size ranking used to pick the best copy
 - `src/ImageProcessor/Analysis/DuplicateFinder.cs` - parallel hashing, capture-time veto, union-find grouping, quality ranking, `DuplicateReport` model
 - `src/ImageProcessor/Analysis/SimilarShotFinder.cs` - burst/retake grouping by capture time and hash distance, `SimilarShotReport` model

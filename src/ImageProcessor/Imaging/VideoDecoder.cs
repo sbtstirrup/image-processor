@@ -10,6 +10,18 @@ public sealed record VideoFrame(SKBitmap Frame, TimeSpan Duration, int Width, in
     public void Dispose() => Frame.Dispose();
 }
 
+/// <summary>Several frames of one video, in the order asked for; an entry is null where that frame could not be decoded.</summary>
+public sealed record VideoFrames(SKBitmap?[] Frames, TimeSpan Duration, int Width, int Height) : IDisposable
+{
+    public void Dispose()
+    {
+        foreach (var frame in Frames)
+        {
+            frame?.Dispose();
+        }
+    }
+}
+
 /// <summary>
 /// Reads video metadata and extracts single frames through Windows Media Foundation
 /// (via the WinRT media editing API), so it uses the codecs installed on the machine
@@ -97,6 +109,68 @@ public static class VideoDecoder
         }
 
         return new VideoFrame(bitmap, duration, width, height, fps);
+    }
+
+    /// <summary>
+    /// Decodes the frames at <paramref name="positions"/> (0 = start, 1 = end), opening the
+    /// video once, each downscaled so its longest side is at most <paramref name="maxDimension"/>.
+    /// Returns null if the file cannot be opened as a video.
+    /// </summary>
+    public static async Task<VideoFrames?> GetFramesAsync(string path, IReadOnlyList<double> positions, int maxDimension = 0, CancellationToken cancellationToken = default)
+    {
+        MediaClip clip;
+        try
+        {
+            var file = await StorageFile.GetFileFromPathAsync(path);
+            clip = await MediaClip.CreateFromFileAsync(file);
+        }
+        catch (Exception)
+        {
+            return null;
+        }
+
+        cancellationToken.ThrowIfCancellationRequested();
+
+        var duration = clip.OriginalDuration;
+        var properties = clip.GetVideoEncodingProperties();
+        int width = (int)properties.Width;
+        int height = (int)properties.Height;
+        double fps = properties.FrameRate.Denominator == 0 ? 0 : (double)properties.FrameRate.Numerator / properties.FrameRate.Denominator;
+        if (width <= 0 || height <= 0 || duration <= TimeSpan.Zero)
+        {
+            return null;
+        }
+
+        int scaledWidth = 0, scaledHeight = 0;
+        if (maxDimension > 0 && Math.Max(width, height) > maxDimension)
+        {
+            double scale = (double)maxDimension / Math.Max(width, height);
+            scaledWidth = Math.Max(1, (int)Math.Round(width * scale));
+            scaledHeight = Math.Max(1, (int)Math.Round(height * scale));
+        }
+
+        var composition = new MediaComposition();
+        composition.Clips.Add(clip);
+        long frameTicks = fps > 0 ? (long)(TimeSpan.TicksPerSecond / fps) : TimeSpan.TicksPerSecond / 30;
+        long lastTicks = Math.Max(0, duration.Ticks - frameTicks);
+
+        var frames = new SKBitmap?[positions.Count];
+        for (int i = 0; i < positions.Count; i++)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var time = TimeSpan.FromTicks(Math.Min(lastTicks, (long)(duration.Ticks * Math.Clamp(positions[i], 0, 1))));
+            try
+            {
+                using var imageStream = await composition.GetThumbnailAsync(time, scaledWidth, scaledHeight, VideoFramePrecision.NearestFrame);
+                using var stream = imageStream.AsStreamForRead();
+                frames[i] = SKBitmap.Decode(stream);
+            }
+            catch (Exception)
+            {
+                frames[i] = null;
+            }
+        }
+        return new VideoFrames(frames, duration, width, height);
     }
 
     /// <summary>Formats a duration as m:ss or h:mm:ss.</summary>

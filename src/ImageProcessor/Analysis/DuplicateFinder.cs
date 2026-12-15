@@ -25,7 +25,7 @@ public sealed record DuplicateGroup(int Id, DuplicateKind Kind, IReadOnlyList<Im
 /// How one file relates to its group. <see cref="IsExact"/> is true when at least
 /// one other member is byte-identical to it. <see cref="Quality"/> is null when
 /// the file could not be decoded. <see cref="Match"/> is how this file compares
-/// with the group's best copy (null for the best copy itself and for videos).
+/// with the group's best copy (null for the best copy itself); for a video it is the worst
 /// </summary>
 public sealed record DuplicateMatch(DuplicateGroup Group, bool IsExact, bool IsBest, ImageQuality? Quality, string? ContentHash, SignatureMatch? Match)
 {
@@ -108,7 +108,8 @@ public readonly record struct AnalysisProgress(int Completed, int Total);
 /// <summary>
 /// Finds duplicate files. Exact duplicates (images and videos) are detected by
 /// SHA-256 of the file contents, only computed for files that share a length with
-/// another file. Near-duplicate images are detected by perceptual hash: both the
+/// another file. Near-duplicate videos are detected by length plus the perceptual hashes of
+/// a few frames (see <see cref="VideoSignature"/>). Near-duplicate images are detected by perceptual hash: both the
 /// dHash and pHash in an <see cref="ImageSignature"/> must agree, under any rotation
 /// or mirroring, and the two files must not carry different capture times (two shots
 /// of a still scene taken seconds apart hash alike but are not copies). Each group is then ranked by <see cref="ImageQuality"/> to pick the best copy.
@@ -122,6 +123,18 @@ public sealed class DuplicateFinder
     public int FrequencyThreshold { get; init; } = DefaultFrequencyThreshold;
 
     public const int DefaultFrequencyThreshold = 10;
+
+    /// <summary>
+    /// Maximum dHash and pHash distance, on every compared frame, for two videos to count
+    /// as the same recording. Looser than for stills: a re-encode shifts which frame falls
+    /// at each sampled moment, and compression smears motion.
+    /// </summary>
+    public int VideoFrameThreshold { get; init; } = 12;
+
+    /// <summary>Videos whose lengths differ by more than this, or by more than <see cref="VideoDurationFraction"/> of the longer one if that is greater, are different recordings.</summary>
+    public TimeSpan VideoDurationTolerance { get; init; } = TimeSpan.FromSeconds(0.5);
+
+    public double VideoDurationFraction { get; init; } = 0.02;
 
     /// <summary>Whether rotated and mirrored copies are matched as well as upright ones.</summary>
     public bool MatchTransformed { get; init; } = true;
@@ -154,15 +167,24 @@ public sealed class DuplicateFinder
         int completed = 0;
         void Step() => progress?.Report(new AnalysisProgress(Interlocked.Increment(ref completed), total));
 
-        // Phase 1: perceptual signature and capture time for every image. Videos take part in the exact-match phase only.
+        // Phase 1: perceptual signature and capture time for every image; length and a few
+        // frame signatures for every video.
         var signatures = new ImageSignature?[n];
+        var videoSignatures = new VideoSignature?[n];
         var taken = new DateTime?[n];
         Parallel.For(0, n, options, i =>
         {
             try
             {
-                signatures[i] = files[i].IsVideo ? null : ImageSignature.Compute(files[i], cancellationToken);
-                taken[i] = files[i].IsVideo ? null : CaptureDate.GetFromMetadataCached(files[i]);
+                if (files[i].IsVideo)
+                {
+                    videoSignatures[i] = VideoSignature.Compute(files[i], cancellationToken);
+                }
+                else
+                {
+                    signatures[i] = ImageSignature.Compute(files[i], cancellationToken);
+                    taken[i] = CaptureDate.GetFromMetadataCached(files[i]);
+                }
             }
             catch (OperationCanceledException)
             {
@@ -171,6 +193,7 @@ public sealed class DuplicateFinder
             catch (Exception)
             {
                 signatures[i] = null;
+                videoSignatures[i] = null;
             }
             Step();
         });
@@ -222,6 +245,35 @@ public sealed class DuplicateFinder
             }
         }
 
+        // Videos: the same length and the same picture at each sampled moment. Two Live Photo
+        // clips of a still scene pass that test, so clips that each carry a Live Photo
+        // identifier are only matched when it is the same one.
+        var videoIndices = Enumerable.Range(0, n).Where(i => videoSignatures[i] is not null).ToArray();
+        var clipIdentifiers = new Dictionary<int, string?>();
+        string? ClipIdentifier(int i)
+        {
+            if (!clipIdentifiers.TryGetValue(i, out var identifier))
+            {
+                identifier = AnalysisCache.Shared.GetOrCompute(files[i], AnalysisCache.LivePhotoClip, () => LivePhotoIdentifier.ReadClip(files[i].Path)).ContentIdentifier;
+                clipIdentifiers[i] = identifier;
+            }
+            return identifier;
+        }
+        for (int a = 0; a < videoIndices.Length; a++)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            int i = videoIndices[a];
+            for (int b = a + 1; b < videoIndices.Length; b++)
+            {
+                int j = videoIndices[b];
+                if (CompareVideos(videoSignatures[i]!, videoSignatures[j]!) is { } match && match.IsWithin(VideoFrameThreshold)
+                    && !(ClipIdentifier(i) is { } x && ClipIdentifier(j) is { } y && x != y))
+                {
+                    Union(parent, i, j);
+                }
+            }
+        }
+
         var members = new Dictionary<int, List<int>>();
         for (int i = 0; i < n; i++)
         {
@@ -242,7 +294,10 @@ public sealed class DuplicateFinder
         {
             try
             {
-                quality[i] = files[i].IsVideo ? null : ImageQuality.Measure(files[i], cancellationToken);
+                // A video is ranked on frame size, name and file size; sharpness and camera metadata do not apply.
+                quality[i] = files[i].IsVideo
+                    ? (videoSignatures[i] is { } v ? new ImageQuality(v.Width, v.Height, 0, files[i].Length, false, ImageQuality.RankName(files[i].Path)) : null)
+                    : ImageQuality.Measure(files[i], cancellationToken);
             }
             catch (OperationCanceledException)
             {
@@ -277,10 +332,14 @@ public sealed class DuplicateFinder
             groups.Add(group);
 
             var bestSignature = signatures[m[0]];
+            var bestVideo = videoSignatures[m[0]];
             foreach (int i in m)
             {
                 bool hasTwin = content[i] is not null && m.Any(j => j != i && content[j] == content[i]);
-                SignatureMatch? match = i != m[0] && bestSignature is not null && signatures[i] is { } s ? Compare(bestSignature, s) : null;
+                SignatureMatch? match = i == m[0] ? null
+                    : bestSignature is not null && signatures[i] is { } s ? Compare(bestSignature, s)
+                    : bestVideo is not null && videoSignatures[i] is { } vs ? CompareVideos(bestVideo, vs)
+                    : null;
                 matches[files[i]] = new DuplicateMatch(group, hasTwin, IsBest: i == m[0], quality[i], content[i], match);
             }
         }
@@ -295,6 +354,13 @@ public sealed class DuplicateFinder
 
         int undecodable = Enumerable.Range(0, n).Count(i => !files[i].IsVideo && signatures[i] is null);
         return new DuplicateReport(groups, matches, signatureMap, timeMap, n, undecodable);
+    }
+
+    private SignatureMatch? CompareVideos(VideoSignature a, VideoSignature b)
+    {
+        var longer = a.Duration > b.Duration ? a.Duration : b.Duration;
+        var tolerance = TimeSpan.FromTicks(Math.Max(VideoDurationTolerance.Ticks, (long)(longer.Ticks * VideoDurationFraction)));
+        return a.CompareTo(b, tolerance);
     }
 
     private SignatureMatch Compare(ImageSignature a, ImageSignature b) => MatchTransformed ? a.CompareTo(b) : a.CompareUpright(b);

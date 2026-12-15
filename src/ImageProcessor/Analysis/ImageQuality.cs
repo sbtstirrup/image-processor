@@ -107,7 +107,7 @@ public sealed partial record ImageQuality(int Width, int Height, double Sharpnes
     /// <summary>
     /// 0 for a name a camera or phone would write (IMG_1234, DSC_0001, 20180420_164721, PXL_...),
     /// 1 for any other plain name, 2 for a name that marks a copy or an edit
-    /// ("IMG_1234 (1)", "Copy of ...", "... - Copy", "IMG_1234-edited", "IMG_1234~2").
+    /// ("IMG_1234 (1)", "IMG_1234(1)", "Copy of ...", "... - Copy", "IMG_1234-edited", "IMG_1234~2").
     /// </summary>
     public static int RankName(string path)
     {
@@ -119,7 +119,7 @@ public sealed partial record ImageQuality(int Width, int Height, double Sharpnes
         return CameraName().IsMatch(name) ? 0 : 1;
     }
 
-    [GeneratedRegex(@"(\s\(\d+\)$|^Copy of\s|\s-\s?Copy(\s\(\d+\))?$|[-_ ]\(?(edited|edit|copy|kopie)\)?$|~\d+$)", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"(\s?\(\d+\)$|^Copy of\s|\s-\s?Copy(\s\(\d+\))?$|[-_ ]\(?(edited|edit|copy|kopie)\)?$|~\d+$)", RegexOptions.IgnoreCase)]
     private static partial Regex CopyMarker();
 
     [GeneratedRegex(@"^(IMG|IMG_E|DSC|DSCN|DSCF|DSC_|PXL|MVIMG|P|_MG|DJI|GOPR|PANO|VID)[-_]?\d{3,}|^\d{8}[-_]\d{6}|^\d{4}-\d{2}-\d{2}[ _]\d{2}[.:_-]\d{2}", RegexOptions.IgnoreCase)]
