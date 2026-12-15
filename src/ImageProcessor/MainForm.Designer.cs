@@ -34,6 +34,7 @@ partial class MainForm
         deleteGroupMenuItem = new ToolStripMenuItem();
         keepThisFileMenuItem = new ToolStripMenuItem();
         keepGroupMenuItem = new ToolStripMenuItem();
+        compareGroupMenuItem = new ToolStripMenuItem();
         selectAllButBestMenuItem = new ToolStripMenuItem();
         keepGroupContextMenuItem = new ToolStripMenuItem();
         deleteGroupContextMenuItem = new ToolStripMenuItem();
@@ -94,7 +95,7 @@ partial class MainForm
         //
         // fileMenuItem
         //
-        fileMenuItem.DropDownItems.AddRange(new ToolStripItem[] { openFolderMenuItem, selectAllButBestMenuItem, deleteMenuItem, keepThisFileMenuItem, keepGroupMenuItem, deleteGroupMenuItem, deleteDuplicateCopiesMenuItem, deleteLivePhotoClipsMenuItem, deleteOrphanClipsMenuItem, deleteHeicMenuItem, moveSeparator, moveToUploadMenuItem, fileSeparator, exitMenuItem });
+        fileMenuItem.DropDownItems.AddRange(new ToolStripItem[] { openFolderMenuItem, selectAllButBestMenuItem, deleteMenuItem, compareGroupMenuItem, keepThisFileMenuItem, keepGroupMenuItem, deleteGroupMenuItem, deleteDuplicateCopiesMenuItem, deleteLivePhotoClipsMenuItem, deleteOrphanClipsMenuItem, deleteHeicMenuItem, moveSeparator, moveToUploadMenuItem, fileSeparator, exitMenuItem });
         fileMenuItem.Name = "fileMenuItem";
         fileMenuItem.Text = "&File";
         //
@@ -125,6 +126,13 @@ partial class MainForm
         selectAllButBestMenuItem.ShortcutKeys = Keys.Control | Keys.Shift | Keys.A;
         selectAllButBestMenuItem.Text = "&Select All But Best of Each Group";
         selectAllButBestMenuItem.Click += SelectAllButBestMenuItem_Click;
+        //
+        // compareGroupMenuItem
+        //
+        compareGroupMenuItem.Name = "compareGroupMenuItem";
+        compareGroupMenuItem.ShortcutKeys = Keys.F9;
+        compareGroupMenuItem.Text = "&Compare Group Side by Side...";
+        compareGroupMenuItem.Click += CompareGroupMenuItem_Click;
         //
         // keepGroupMenuItem
         //
@@ -531,6 +539,7 @@ partial class MainForm
     private ToolStripMenuItem deleteGroupMenuItem;
     private ToolStripMenuItem keepThisFileMenuItem;
     private ToolStripMenuItem keepGroupMenuItem;
+    private ToolStripMenuItem compareGroupMenuItem;
     private ToolStripMenuItem selectAllButBestMenuItem;
     private ToolStripMenuItem keepGroupContextMenuItem;
     private ToolStripMenuItem deleteGroupContextMenuItem;

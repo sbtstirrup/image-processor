@@ -296,7 +296,7 @@ public partial class MainForm : Form
         {
             statusLabel.Text = $"{selected.Count:N0} {tab.Noun}(s) selected ({FormatSize(selected.Sum(f => f.Length))}). Press Delete to move them to the Recycle Bin."
                 + (selected is [var only] && GroupOf(only) is not null
-                    ? " F10 keeps only this one of its group, F12 keeps the whole group, Shift+Delete removes the whole group."
+                    ? " F9 compares its group side by side, F10 keeps only this one, F12 keeps the whole group, Shift+Delete removes the whole group."
                     : "");
         }
         else if (tab.Wanted() is null)
@@ -859,6 +859,48 @@ public partial class MainForm : Form
     }
 
     /// <summary>
+    /// Opens the selected file's duplicate or similar-shot group in the side-by-side compare
+    /// view, then carries out what was decided there.
+    /// </summary>
+    private async void CompareGroupMenuItem_Click(object? sender, EventArgs e)
+    {
+        if (IsBusy || _runningAll || CommandFile is not { } selected)
+        {
+            return;
+        }
+
+        if (GroupOf(selected) is not { } group)
+        {
+            statusLabel.Text = $"{selected.RelativePath} is not in a duplicate or similar-shot group.";
+            return;
+        }
+
+        // The captions and the "best" mark are the ones the group's thumbnail tab shows.
+        bool isDuplicateGroup = _duplicates?.Matches.ContainsKey(selected) == true;
+        var tab = _galleryTabs.First(t => t.Page == (isDuplicateGroup ? duplicatesTabPage : similarShotsTabPage));
+        var items = group.Files.Select(f => new CompareItem(f, tab.Label(f), tab.Highlight?.Invoke(f) == true)).ToList();
+
+        _previewCts?.Cancel();
+        using var dialog = new CompareForm(group.GroupName, items, FormatSize, startWith: selected);
+        dialog.ShowDialog(this);
+
+        switch (dialog.Outcome)
+        {
+            case CompareOutcome.KeepAll:
+                KeepGroupMenuItem_Click(sender, e);
+                break;
+            case CompareOutcome.Remove:
+                int index = FirstIndexOf(group.Files);
+                // Marking and pressing Enter (or F10) in the compare view was the confirmation.
+                if (await RemoveFilesAsync(dialog.FilesToRemove, $"file(s) from {group.GroupName}", "", confirm: false))
+                {
+                    SelectAt(index);
+                }
+                break;
+        }
+    }
+
+    /// <summary>
     /// The file the group commands act on: the selected row in the Files tab, or the selected
     /// thumbnail in a thumbnail tab when exactly one is selected.
     /// </summary>
@@ -994,7 +1036,7 @@ public partial class MainForm : Form
     /// keeping the file list and every analysis result in step. Returns false when nothing
     /// was attempted (busy, nothing to remove, or the confirmation was declined).
     /// </summary>
-    private async Task<bool> RemoveFilesAsync(IReadOnlyList<ImageFile> files, string what, string explanation, bool defaultOk = false)
+    private async Task<bool> RemoveFilesAsync(IReadOnlyList<ImageFile> files, string what, string explanation, bool defaultOk = false, bool confirm = true)
     {
         if (IsBusy || _runningAll)
         {
@@ -1007,13 +1049,16 @@ public partial class MainForm : Form
         }
 
         long total = files.Sum(f => f.Length);
-        var answer = MessageBox.Show(this,
-            $"Move {files.Count:N0} {what} ({FormatSize(total)}) to the Recycle Bin?\n\n{explanation}",
-            $"Move {what} to Recycle Bin", MessageBoxButtons.OKCancel, MessageBoxIcon.Question,
-            defaultOk ? MessageBoxDefaultButton.Button1 : MessageBoxDefaultButton.Button2);
-        if (answer != DialogResult.OK)
+        if (confirm)
         {
-            return false;
+            var answer = MessageBox.Show(this,
+                $"Move {files.Count:N0} {what} ({FormatSize(total)}) to the Recycle Bin?\n\n{explanation}",
+                $"Move {what} to Recycle Bin", MessageBoxButtons.OKCancel, MessageBoxIcon.Question,
+                defaultOk ? MessageBoxDefaultButton.Button1 : MessageBoxDefaultButton.Button2);
+            if (answer != DialogResult.OK)
+            {
+                return false;
+            }
         }
 
         var cts = new CancellationTokenSource();
@@ -1613,6 +1658,7 @@ public partial class MainForm : Form
         deleteGroupMenuItem.Enabled = !busy && inGroup;
         keepThisFileMenuItem.Enabled = !busy && inGroup;
         keepGroupMenuItem.Enabled = !busy && inGroup;
+        compareGroupMenuItem.Enabled = !busy && inGroup;
         selectAllButBestMenuItem.Enabled = !busy && ActiveGalleryTab is { Highlight: not null } bestTab && bestTab.Gallery.Items.Count > 0;
     }
 

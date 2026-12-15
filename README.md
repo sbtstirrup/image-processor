@@ -85,6 +85,13 @@ A Windows Forms (.NET 10, Windows 10 SDK 19041 or later) desktop app for tidying
 - In the Duplicates and Similar Shots tabs, Ctrl+Shift+A (File > Select All But Best of Each
   Group) selects every thumbnail except the green-framed best copy or sharpest shot of each
   group, so Delete clears the rest in one go after the usual confirmation.
+- Compare view (F9, or File > Compare Group Side by Side): opens the selected file's duplicate
+  or similar-shot group as full-resolution pictures side by side, up to eight. Zooming (wheel,
+  +/-) and panning (drag) move every picture to the same part of the frame, so the same detail
+  can be checked across shots; double-click or 1 shows actual pixels, 0 fits. Left/Right picks a
+  picture, Delete marks it for the Recycle Bin and Enter moves the marked ones; F10 keeps only
+  the picked one, F12 keeps all, Shift+Delete removes all, Esc cancels. Nothing is moved until
+  the view closes.
 - Unreadable tab: the same thumbnail view for every file the readability check flagged, in one
   section per reason (empty file, decode failed and so on). Most show "No preview" in a smaller
   240 x 240 px box; any the preview decoder can still open show a picture.
@@ -153,6 +160,7 @@ dotnet run --project src/ImageProcessor -- "C:\Photos"
 - `src/ImageProcessor/Program.cs` - application entry point
 - `src/ImageProcessor/MainForm.cs` - main window logic (folder scan, preview)
 - `src/ImageProcessor/MainForm.Designer.cs` - main window layout
+- `src/ImageProcessor/CompareForm.cs` - side-by-side compare view for a group, with zoom and pan shared across the pictures
 - `src/ImageProcessor/ThumbnailGallery.cs` - owner-drawn, multi-select thumbnail grid used by the Screenshots and Blurry tabs
 - `src/ImageProcessor/Scanning/FolderScanner.cs` - background recursive file enumeration, reported in batches
 - `src/ImageProcessor/Imaging/ImageDecoder.cs` - SkiaSharp decoding (downscaled, orientation-corrected) and GDI+ conversion
