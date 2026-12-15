@@ -297,7 +297,21 @@ public partial class MainForm : Form
         }
         else
         {
-            statusLabel.Text = $"{tab.Gallery.Items.Count:N0} {tab.Noun}(s). Select with Ctrl or Shift click (Ctrl+A for all) and press Delete; double-click one to open it in the Files tab.";
+            statusLabel.Text = $"{tab.Gallery.Items.Count:N0} {tab.Noun}(s). Select with Ctrl or Shift click (Ctrl+A for all"
+                + (tab.Highlight is not null ? ", Ctrl+Shift+A for all but the best of each group" : "")
+                + ") and press Delete; double-click one to open it in the Files tab.";
+        }
+    }
+
+    /// <summary>
+    /// In the Duplicates or Similar Shots tab, selects every thumbnail except the best copy
+    /// or sharpest shot of each group, ready for Delete.
+    /// </summary>
+    private void SelectAllButBestMenuItem_Click(object? sender, EventArgs e)
+    {
+        if (ActiveGalleryTab is { Highlight: not null } tab)
+        {
+            tab.Gallery.SelectAllButHighlighted();
         }
     }
 
@@ -1589,6 +1603,7 @@ public partial class MainForm : Form
         deleteGroupMenuItem.Enabled = !busy && inGroup;
         keepThisFileMenuItem.Enabled = !busy && inGroup;
         keepGroupMenuItem.Enabled = !busy && inGroup;
+        selectAllButBestMenuItem.Enabled = !busy && ActiveGalleryTab is { Highlight: not null } bestTab && bestTab.Gallery.Items.Count > 0;
     }
 
     private async void ImageListView_SelectedIndexChanged(object? sender, EventArgs e)

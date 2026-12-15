@@ -76,6 +76,9 @@ A Windows Forms (.NET 10, Windows 10 SDK 19041 or later) desktop app for tidying
 - Orphaned Clips tab: the same view for short clips with no photo, in two sections: Live Photo
   clips confirmed by their metadata, and clips that may be ordinary videos and want a look before
   they go.
+- In the Duplicates and Similar Shots tabs, Ctrl+Shift+A (File > Select All But Best of Each
+  Group) selects every thumbnail except the green-framed best copy or sharpest shot of each
+  group, so Delete clears the rest in one go after the usual confirmation.
 - Unreadable tab: the same thumbnail view for every file the readability check flagged, in one
   section per reason (empty file, decode failed and so on). Most show "No preview" in a smaller
   240 x 240 px box; any the preview decoder can still open show a picture.

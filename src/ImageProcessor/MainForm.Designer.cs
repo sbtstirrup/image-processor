@@ -34,6 +34,7 @@ partial class MainForm
         deleteGroupMenuItem = new ToolStripMenuItem();
         keepThisFileMenuItem = new ToolStripMenuItem();
         keepGroupMenuItem = new ToolStripMenuItem();
+        selectAllButBestMenuItem = new ToolStripMenuItem();
         keepGroupContextMenuItem = new ToolStripMenuItem();
         deleteGroupContextMenuItem = new ToolStripMenuItem();
         deleteLivePhotoClipsMenuItem = new ToolStripMenuItem();
@@ -93,7 +94,7 @@ partial class MainForm
         //
         // fileMenuItem
         //
-        fileMenuItem.DropDownItems.AddRange(new ToolStripItem[] { openFolderMenuItem, deleteMenuItem, keepThisFileMenuItem, keepGroupMenuItem, deleteGroupMenuItem, deleteDuplicateCopiesMenuItem, deleteLivePhotoClipsMenuItem, deleteOrphanClipsMenuItem, deleteHeicMenuItem, moveSeparator, moveToUploadMenuItem, fileSeparator, exitMenuItem });
+        fileMenuItem.DropDownItems.AddRange(new ToolStripItem[] { openFolderMenuItem, selectAllButBestMenuItem, deleteMenuItem, keepThisFileMenuItem, keepGroupMenuItem, deleteGroupMenuItem, deleteDuplicateCopiesMenuItem, deleteLivePhotoClipsMenuItem, deleteOrphanClipsMenuItem, deleteHeicMenuItem, moveSeparator, moveToUploadMenuItem, fileSeparator, exitMenuItem });
         fileMenuItem.Name = "fileMenuItem";
         fileMenuItem.Text = "&File";
         //
@@ -117,6 +118,13 @@ partial class MainForm
         keepThisFileMenuItem.ShortcutKeys = Keys.F10;
         keepThisFileMenuItem.Text = "&Keep This, Move Rest of Group to Recycle Bin...";
         keepThisFileMenuItem.Click += KeepThisMenuItem_Click;
+        //
+        // selectAllButBestMenuItem
+        //
+        selectAllButBestMenuItem.Name = "selectAllButBestMenuItem";
+        selectAllButBestMenuItem.ShortcutKeys = Keys.Control | Keys.Shift | Keys.A;
+        selectAllButBestMenuItem.Text = "&Select All But Best of Each Group";
+        selectAllButBestMenuItem.Click += SelectAllButBestMenuItem_Click;
         //
         // keepGroupMenuItem
         //
@@ -523,6 +531,7 @@ partial class MainForm
     private ToolStripMenuItem deleteGroupMenuItem;
     private ToolStripMenuItem keepThisFileMenuItem;
     private ToolStripMenuItem keepGroupMenuItem;
+    private ToolStripMenuItem selectAllButBestMenuItem;
     private ToolStripMenuItem keepGroupContextMenuItem;
     private ToolStripMenuItem deleteGroupContextMenuItem;
     private ToolStripMenuItem deleteLivePhotoClipsMenuItem;

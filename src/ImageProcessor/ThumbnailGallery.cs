@@ -162,6 +162,28 @@ public sealed class ThumbnailGallery : ListView
         }
     }
 
+    /// <summary>
+    /// Selects every tile except the highlighted ones (the pick of each group) and takes the
+    /// focus. Returns how many were selected.
+    /// </summary>
+    public int SelectAllButHighlighted()
+    {
+        int count = 0;
+        BeginUpdate();
+        foreach (ListViewItem item in Items)
+        {
+            bool select = !_highlighted.Contains((ImageFile)item.Tag!);
+            item.Selected = select;
+            if (select)
+            {
+                count++;
+            }
+        }
+        EndUpdate();
+        Focus();
+        return count;
+    }
+
     /// <summary>Selects the tile at <paramref name="index"/> (or the last one) and takes the focus.</summary>
     public void SelectAt(int index)
     {
