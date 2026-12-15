@@ -46,7 +46,13 @@ A Windows Forms (.NET 10, Windows 10 SDK 19041 or later) desktop app for tidying
   reason in the status bar.
 - Find Live Photo clips (Analyse > Find Live Photo Clips, Ctrl+L): videos of 5 s or less that sit
   next to a still image with the same base name are flagged as that photo's Live Photo clip, tinted
-  amber. A short clip with no photo is an orphan of one of two kinds. If its movie header carries
+  amber. Pairing also goes by Apple's content identifier, which an iPhone writes into both the
+  clip's movie header and the still's EXIF MakerNote: a clip is matched to the JPEG or HEIC
+  carrying the same identifier anywhere under the folder, whatever either file is now called
+  (the Live Photo Clips tab then shows the photo's path beside the clip), and a same-name photo
+  carrying a different identifier is not treated as the clip's still. A same-name photo with no
+  identifier (edited, or stripped of metadata) is still paired on its name.
+  A short clip with no photo is an orphan of one of two kinds. If its movie header carries
   the metadata Apple writes only into a Live Photo's clip (the content identifier and still-image
   time), it is a confirmed Live Photo clip whose photo is gone, whatever its name or folder.
   Without that metadata it is reported as a clip that may be an ordinary video, and only when
@@ -159,7 +165,8 @@ dotnet run --project src/ImageProcessor -- "C:\Photos"
 - `src/ImageProcessor/Analysis/BlurDetector.cs` - per-file sharpness scores, `BlurReport` model
 - `src/ImageProcessor/Analysis/ScreenshotDetector.cs` - flatness/hard-edge/EXIF/dimension features and the screenshot rule
 - `src/ImageProcessor/Analysis/ReadabilityChecker.cs` - decode probe with failure reasons, `ReadabilityReport` model
-- `src/ImageProcessor/Analysis/LivePhotoDetector.cs` - Live Photo companion clip matching by name, duration and Takeout sidecars
+- `src/ImageProcessor/Analysis/LivePhotoDetector.cs` - Live Photo companion clip matching by content identifier, name, duration and Takeout sidecars
+- `src/ImageProcessor/Analysis/LivePhotoIdentifier.cs` - reads the content identifier from a clip's QuickTime metadata and a still's Apple MakerNote
 - `src/ImageProcessor/Imaging/ExifReader.cs` - minimal JPEG EXIF reader (make, model, software, exposure, date, sub-second)
 - `src/ImageProcessor/Imaging/VideoDecoder.cs` - video metadata and single-frame extraction via Windows Media Foundation
 - `src/ImageProcessor/Organising/CaptureDate.cs` - capture date from EXIF, Takeout sidecar or Windows properties

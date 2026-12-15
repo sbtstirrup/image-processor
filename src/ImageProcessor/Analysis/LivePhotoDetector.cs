@@ -9,8 +9,10 @@ namespace ImageProcessor.Analysis;
 /// equivalent motion photo from other phones). <see cref="Photo"/> is null when
 /// the still is no longer present next to the clip. <see cref="HasLivePhotoMarker"/> says
 /// the file carries the metadata Apple writes into a Live Photo's clip and into nothing else.
+/// <see cref="MatchedByIdentifier"/> says the photo was found by the content identifier the
+/// two files share, not merely by having the same name.
 /// </summary>
-public sealed record LivePhotoClip(ImageFile? Photo, TimeSpan Duration, bool HasLivePhotoMarker)
+public sealed record LivePhotoClip(ImageFile? Photo, TimeSpan Duration, bool HasLivePhotoMarker, bool MatchedByIdentifier = false)
 {
     public bool PhotoPresent => Photo is not null;
 
@@ -24,7 +26,7 @@ public sealed record LivePhotoClip(ImageFile? Photo, TimeSpan Duration, bool Has
     public bool MayBeVideo => !PhotoPresent && !HasLivePhotoMarker;
 
     public string Describe() => PhotoPresent
-        ? $"Live Photo clip of {Photo!.RelativePath}"
+        ? $"Live Photo clip of {Photo!.RelativePath}{(MatchedByIdentifier ? " (matched by identifier)" : "")}"
         : HasLivePhotoMarker
             ? "Live Photo clip (photo no longer present)"
             : "Short clip with no photo (may be an ordinary video)";
@@ -35,6 +37,9 @@ public sealed record LivePhotoReport(IReadOnlyDictionary<ImageFile, LivePhotoCli
     public bool IsClip(ImageFile file) => Clips.ContainsKey(file);
 
     public IEnumerable<ImageFile> ClipsWithPhoto => Clips.Where(kv => kv.Value.PhotoPresent).Select(kv => kv.Key);
+
+    /// <summary>Clips paired with a photo of a different name or folder, which only the identifier could find.</summary>
+    public int FoundByIdentifierAlone => Clips.Count(kv => kv.Value.MatchedByIdentifier && !LivePhotoDetector.SameName(kv.Key, kv.Value.Photo!));
 
     /// <summary>Clips with no photo, whether confirmed as Live Photo clips or not.</summary>
     public IEnumerable<ImageFile> Orphans => Clips.Where(kv => !kv.Value.PhotoPresent).Select(kv => kv.Key);
@@ -56,7 +61,7 @@ public sealed record LivePhotoReport(IReadOnlyDictionary<ImageFile, LivePhotoCli
         {
             if (match.Photo == file)
             {
-                clips[clip] = match with { Photo = null };
+                clips[clip] = match with { Photo = null, MatchedByIdentifier = false };
             }
         }
 
@@ -65,7 +70,8 @@ public sealed record LivePhotoReport(IReadOnlyDictionary<ImageFile, LivePhotoCli
 }
 
 /// <summary>
-/// Finds Live Photo companion clips. A video counts when it is short and sits next
+/// Finds Live Photo companion clips. A video counts when it is short and either shares
+/// Apple's content identifier with a still anywhere in the folder tree, or sits next
 /// to a still image with the same base name. A short clip with no still is an orphan
 /// in one of two ways. If it carries Apple's Live Photo metadata it is certainly a Live
 /// Photo clip, whatever it is called and wherever it sits. Otherwise a camera-named clip
@@ -114,21 +120,52 @@ public sealed class LivePhotoDetector
         }
 
         var durations = new TimeSpan?[videos.Length];
-        var marked = new bool[videos.Length];
+        var metadata = new LivePhotoClipMetadata?[videos.Length];
         int completed = 0;
-        await Parallel.ForAsync(0, videos.Length, new ParallelOptions { MaxDegreeOfParallelism = MaxDegreeOfParallelism, CancellationToken = cancellationToken }, async (i, token) =>
+        int total = videos.Length;
+        var options = new ParallelOptions { MaxDegreeOfParallelism = MaxDegreeOfParallelism, CancellationToken = cancellationToken };
+        await Parallel.ForAsync(0, videos.Length, options, async (i, token) =>
         {
             durations[i] = await AnalysisCache.Shared.GetOrComputeAsync(videos[i], AnalysisCache.VideoDuration, () => ReadDurationAsync(videos[i].Path));
             if (durations[i] is { } duration && duration <= MaxClipDuration)
             {
-                marked[i] = AnalysisCache.Shared.GetOrCompute(videos[i], AnalysisCache.LivePhotoMarker, () => HasLivePhotoMarker(videos[i].Path));
+                metadata[i] = AnalysisCache.Shared.GetOrCompute(videos[i], AnalysisCache.LivePhotoClip, () => LivePhotoIdentifier.ReadClip(videos[i].Path));
             }
-            progress?.Report(new AnalysisProgress(Interlocked.Increment(ref completed), videos.Length));
+            progress?.Report(new AnalysisProgress(Interlocked.Increment(ref completed), total));
         });
 
         cancellationToken.ThrowIfCancellationRequested();
 
-        // First pass: pair short clips with a same-name still, and count short camera-named clips per folder.
+        // Photos by content identifier, read only when some clip has one to look up. A shot kept
+        // as both HEIC and JPEG, or copied, gives several photos the same identifier.
+        var photosByIdentifier = new Dictionary<string, List<ImageFile>>(StringComparer.Ordinal);
+        if (metadata.Any(m => m?.ContentIdentifier is not null))
+        {
+            var stills = files.Where(f => !f.IsVideo && IdentifierExtensions.Contains(Path.GetExtension(f.Path))).ToArray();
+            var identifiers = new string?[stills.Length];
+            total += stills.Length;
+            Parallel.For(0, stills.Length, options, i =>
+            {
+                identifiers[i] = AnalysisCache.Shared.GetOrCompute(stills[i], AnalysisCache.PhotoIdentifier, () => LivePhotoIdentifier.ReadPhoto(stills[i].Path));
+                progress?.Report(new AnalysisProgress(Interlocked.Increment(ref completed), total));
+            });
+            cancellationToken.ThrowIfCancellationRequested();
+
+            for (int i = 0; i < stills.Length; i++)
+            {
+                if (identifiers[i] is { } id)
+                {
+                    if (!photosByIdentifier.TryGetValue(id, out var list))
+                    {
+                        photosByIdentifier[id] = list = [];
+                    }
+                    list.Add(stills[i]);
+                }
+            }
+        }
+        var identifierByPhoto = photosByIdentifier.SelectMany(kv => kv.Value.Select(p => (Photo: p, Id: kv.Key))).ToDictionary(x => x.Photo, x => x.Id);
+
+        // First pass: pair short clips with their still, and count short camera-named clips per folder.
         var clips = new Dictionary<ImageFile, LivePhotoClip>();
         var candidates = new List<(ImageFile Video, TimeSpan Duration)>();
         var shortCameraClipsByDirectory = new Dictionary<string, (int Total, int Paired)>(StringComparer.OrdinalIgnoreCase);
@@ -146,9 +183,30 @@ public sealed class LivePhotoDetector
                 continue;
             }
 
-            photosByKey.TryGetValue(Key(video.Path), out var photo);
-            bool cameraNamed = CameraName.IsMatch(Path.GetFileNameWithoutExtension(video.Path));
+            bool marked = metadata[i]?.HasMarker == true;
+            string? identifier = metadata[i]?.ContentIdentifier;
             var directory = Path.GetDirectoryName(video.Path)!;
+            photosByKey.TryGetValue(Key(video.Path), out var named);
+
+            // The identifier is the stronger evidence. A photo carrying the clip's identifier is
+            // its still whatever the two are called; a same-name photo carrying a different one
+            // belongs to another shot, so the name is a coincidence. A same-name photo with no
+            // identifier (edited, or re-saved without its metadata) is still taken on its name.
+            ImageFile? photo = null;
+            bool byIdentifier = false;
+            if (identifier is not null && photosByIdentifier.TryGetValue(identifier, out var sameIdentifier))
+            {
+                photo = sameIdentifier.Contains(named!) ? named
+                    : sameIdentifier.FirstOrDefault(p => string.Equals(Path.GetDirectoryName(p.Path), directory, StringComparison.OrdinalIgnoreCase))
+                    ?? sameIdentifier[0];
+                byIdentifier = true;
+            }
+            else if (named is not null && (identifier is null || !identifierByPhoto.ContainsKey(named)))
+            {
+                photo = named;
+            }
+
+            bool cameraNamed = CameraName.IsMatch(Path.GetFileNameWithoutExtension(video.Path));
             if (cameraNamed)
             {
                 var counts = shortCameraClipsByDirectory.GetValueOrDefault(directory);
@@ -157,9 +215,9 @@ public sealed class LivePhotoDetector
 
             if (photo is not null)
             {
-                clips[video] = new LivePhotoClip(photo, duration, marked[i]);
+                clips[video] = new LivePhotoClip(photo, duration, marked, byIdentifier);
             }
-            else if (marked[i])
+            else if (marked)
             {
                 // Its own metadata says it is half of a Live Photo: no need to infer anything.
                 clips[video] = new LivePhotoClip(null, duration, true);
@@ -180,8 +238,8 @@ public sealed class LivePhotoDetector
             var sidecars = sidecarsByDirectory[directory];
             bool takeoutOrphan = sidecars.Count > 0 && !HasOwnSidecar(sidecars, Path.GetFileName(video.Path));
 
-            var (total, paired) = shortCameraClipsByDirectory[directory];
-            bool mostlyLivePhotos = paired >= MinPairedForMajorityRule && paired * 2 >= total;
+            var (inFolder, paired) = shortCameraClipsByDirectory[directory];
+            bool mostlyLivePhotos = paired >= MinPairedForMajorityRule && paired * 2 >= inFolder;
 
             if (takeoutOrphan || mostlyLivePhotos)
             {
@@ -195,80 +253,17 @@ public sealed class LivePhotoDetector
     /// <summary>Paired clips needed in a folder before unpaired short clips there are assumed to be orphans.</summary>
     public const int MinPairedForMajorityRule = 3;
 
+    /// <summary>The still formats that can carry an Apple MakerNote.</summary>
+    private static readonly HashSet<string> IdentifierExtensions = new(StringComparer.OrdinalIgnoreCase) { ".jpg", ".jpeg", ".heic" };
+
+    /// <summary>True when the two files sit in the same folder under the same base name.</summary>
+    public static bool SameName(ImageFile a, ImageFile b) => Key(a.Path) == Key(b.Path);
+
     private static string Key(string path) =>
         Path.Combine(Path.GetDirectoryName(path) ?? "", Path.GetFileNameWithoutExtension(path)).ToUpperInvariant();
 
     private static bool HasOwnSidecar(HashSet<string> sidecars, string fileName) =>
         sidecars.Any(s => s.StartsWith(fileName + ".", StringComparison.OrdinalIgnoreCase));
-
-    private static readonly byte[][] LivePhotoKeys =
-    [
-        "com.apple.quicktime.content.identifier"u8.ToArray(),
-        "com.apple.quicktime.still-image-time"u8.ToArray(),
-    ];
-
-    /// <summary>A movie header larger than this is not a few-second clip's; it is not read.</summary>
-    private const long MaxMovieHeaderBytes = 32 * 1024 * 1024;
-
-    /// <summary>
-    /// Says whether a QuickTime/MP4 file carries the metadata keys Apple writes into the clip
-    /// of a Live Photo (the identifier linking it to its still, and the still's time within the
-    /// clip). Ordinary videos, including ones shot on an iPhone, have neither. Only the movie
-    /// header is read, not the video data. A clip that has been re-encoded (by a messaging app,
-    /// say) loses the keys, so false means "not known to be", not "is not".
-    /// </summary>
-    public static bool HasLivePhotoMarker(string path)
-    {
-        try
-        {
-            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-            Span<byte> header = stackalloc byte[16];
-            long position = 0;
-            while (position + 8 <= stream.Length)
-            {
-                stream.Position = position;
-                stream.ReadExactly(header[..8]);
-                long size = System.Buffers.Binary.BinaryPrimitives.ReadUInt32BigEndian(header);
-                int headerSize = 8;
-                if (size == 1)
-                {
-                    stream.ReadExactly(header[8..]);
-                    size = (long)System.Buffers.Binary.BinaryPrimitives.ReadUInt64BigEndian(header[8..]);
-                    headerSize = 16;
-                }
-                else if (size == 0)
-                {
-                    size = stream.Length - position; // the box runs to the end of the file
-                }
-                if (size < headerSize || position + size > stream.Length)
-                {
-                    return false; // not a well-formed box structure
-                }
-
-                // The keys live in the movie header's metadata ("moov"), or rarely a top-level "meta".
-                bool metadata = header[4..8].SequenceEqual("moov"u8) || header[4..8].SequenceEqual("meta"u8);
-                long bodySize = size - headerSize;
-                if (metadata && bodySize <= MaxMovieHeaderBytes)
-                {
-                    var body = new byte[bodySize];
-                    stream.ReadExactly(body);
-                    foreach (var key in LivePhotoKeys)
-                    {
-                        if (body.AsSpan().IndexOf(key) >= 0)
-                        {
-                            return true;
-                        }
-                    }
-                }
-                position += size;
-            }
-        }
-        catch (Exception)
-        {
-            // Unreadable or not a QuickTime file: no marker known.
-        }
-        return false;
-    }
 
     /// <summary>Reads the duration from the container metadata without decoding any frames.</summary>
     public static async Task<TimeSpan?> ReadDurationAsync(string path)

@@ -200,9 +200,17 @@ public partial class MainForm : Form
             });
     }
 
-    private string ClipLabel(ImageFile file) => _livePhotos?.Clips.TryGetValue(file, out var clip) == true
-        ? $"{Path.GetFileName(file.Path)}  ({VideoDecoder.FormatDuration(clip.Duration)})"
-        : Path.GetFileName(file.Path);
+    /// <summary>The clip's name and length, and its photo's path when that is not simply the same name alongside.</summary>
+    private string ClipLabel(ImageFile file)
+    {
+        string name = Path.GetFileName(file.Path);
+        if (_livePhotos?.Clips.TryGetValue(file, out var clip) != true)
+        {
+            return name;
+        }
+        string photo = clip!.Photo is { } p && !LivePhotoDetector.SameName(file, p) ? $" > {p.RelativePath}" : "";
+        return $"{name}{photo}  ({VideoDecoder.FormatDuration(clip.Duration)})";
+    }
 
     private void AddGalleryTab(TabPage page, string title, string noun, Size box, Func<List<ImageFile>?> wanted, Func<ImageFile, string> label,
         Func<ImageFile, (string Key, string Header)>? group = null, Func<ImageFile, bool>? highlight = null)
@@ -779,6 +787,8 @@ public partial class MainForm : Form
         int confirmed = report.ConfirmedOrphans.Count();
         int possibleVideos = report.PossibleVideos.Count();
         var text = $"{report.Clips.Count:N0} short clip(s) found: {withPhoto.Count:N0} Live Photo clip(s) still have their photo ({FormatSize(withPhoto.Sum(f => f.Length))}, removable via File menu)";
+        int renamed = report.FoundByIdentifierAlone;
+        text += renamed > 0 ? $" ({renamed:N0} found under a different name by identifier)" : "";
         text += confirmed > 0 ? $", {confirmed:N0} confirmed Live Photo clip(s) no longer do" : "";
         text += possibleVideos > 0 ? $", {possibleVideos:N0} with no photo may be ordinary videos (see the Orphaned Clips tab)." : ".";
         if (report.VideosUnreadable > 0)

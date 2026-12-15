@@ -24,7 +24,8 @@ public sealed class AnalysisCache
     public const string Screenshot = "screenshot.1";
     public const string Readability = "readability.1";
     public const string VideoDuration = "videoDuration.1";
-    public const string LivePhotoMarker = "livePhotoMarker.1";
+    public const string LivePhotoClip = "livePhotoClip.1";
+    public const string PhotoIdentifier = "photoIdentifier.1";
 
     private static readonly string DefaultPath = System.IO.Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
