@@ -29,6 +29,7 @@ public partial class MainForm : Form
 
     private DuplicateReport? _duplicates;
     private SimilarShotReport? _similarShots;
+    private CroppedCopyReport? _crops;
     private BlurReport? _blur;
     private ScreenshotReport? _screenshots;
     private ReadabilityReport? _readability;
@@ -170,6 +171,19 @@ public partial class MainForm : Form
                 return ($"{g.Id}", $"Similar shots {g.Id}: {g.Files.Count} taken within {g.Span.TotalSeconds:0.#} s");
             },
             highlight: file => _similarShots?.Matches.TryGetValue(file, out var match) == true && match.IsSharpest);
+
+        // One section per original, which is marked, followed by its crops from the widest to the tightest.
+        AddGalleryTab(croppedTabPage, "Cropped Copies", "cropped-copy file", new Size(400, 400),
+            () => _crops?.Groups.SelectMany(g => g.Files).ToList(),
+            file => _crops?.Matches.TryGetValue(file, out var match) == true
+                ? (match.IsOriginal ? $"Original: {file.RelativePath}" : $"Crop, {match.AreaKept:P0} of the original: {file.RelativePath}")
+                : file.RelativePath,
+            group: file =>
+            {
+                var g = _crops!.Matches[file].Group;
+                return ($"{g.Id}", $"Cropped copies {g.Id}: an original and {(g.Crops.Count == 1 ? "a crop" : $"{g.Crops.Count} crops")} of it");
+            },
+            highlight: file => _crops?.Matches.TryGetValue(file, out var match) == true && match.IsOriginal);
 
         // Each clip whose photo survives, as its middle frame.
         AddGalleryTab(livePhotosTabPage, "Live Photo Clips", "Live Photo clip", new Size(400, 400),
@@ -471,6 +485,7 @@ public partial class MainForm : Form
         _files.Clear();
         _duplicates = null;
         _similarShots = null;
+        _crops = null;
         ResetGalleryTabs();
         _blur = null;
         _screenshots = null;
@@ -534,6 +549,8 @@ public partial class MainForm : Form
 
     private async void FindSimilarShotsMenuItem_Click(object? sender, EventArgs e) => await FindSimilarShotsAsync();
 
+    private async void FindCroppedCopiesMenuItem_Click(object? sender, EventArgs e) => await FindCroppedCopiesAsync();
+
     private async void FindBlurryMenuItem_Click(object? sender, EventArgs e) => await FindBlurryAsync();
 
     private async void FindScreenshotsMenuItem_Click(object? sender, EventArgs e) => await FindScreenshotsAsync();
@@ -572,6 +589,7 @@ public partial class MainForm : Form
             }
             steps.Add(FindDuplicatesAsync);
             steps.Add(FindSimilarShotsAsync);
+            steps.Add(FindCroppedCopiesAsync);
             steps.Add(FindBlurryAsync);
             steps.Add(FindScreenshotsAsync);
             steps.Add(FindUnreadableAsync);
@@ -652,6 +670,10 @@ public partial class MainForm : Form
         if (_similarShots is not null)
         {
             Add("similar shots (your call)", _similarShots.Alternates);
+        }
+        if (_crops is not null)
+        {
+            Add("cropped copies (your call)", _crops.Crops);
         }
 
         return parts.Count == 0
@@ -747,6 +769,26 @@ public partial class MainForm : Form
             RefreshList();
             statusLabel.Text = DescribeSimilarShots(report);
         });
+
+    private Task<bool> FindCroppedCopiesAsync(string prefix = "") => RunAnalysisAsync(
+        prefix + "Finding cropped copies",
+        (progress, token) => new CroppedCopyFinder().FindAsync(ImageFiles, _duplicates, progress, token),
+        report =>
+        {
+            _crops = report;
+            RefreshList();
+            statusLabel.Text = DescribeCroppedCopies(report);
+            // The store is in memory now, so this is the moment to drop files that have gone.
+            if (_currentFolder is { } folder)
+            {
+                CropFeatureStore.Shared.Prune(folder, _files);
+            }
+        });
+
+    private static string DescribeCroppedCopies(CroppedCopyReport report) =>
+        report.Groups.Count == 0
+            ? $"No cropped copies among {report.FilesAnalysed:N0} image(s)."
+            : $"{report.Crops.Count():N0} cropped copy(ies) of {report.Groups.Count:N0} picture(s) among {report.FilesAnalysed:N0} image(s). The original of each is highlighted; which to keep is yours to judge.";
 
     private static string DescribeSimilarShots(SimilarShotReport report)
     {
@@ -941,7 +983,7 @@ public partial class MainForm : Form
 
         if (OthersInGroup(keeper) is not { } others)
         {
-            statusLabel.Text = $"{keeper.RelativePath} is not in a duplicate or similar-shot group.";
+            statusLabel.Text = $"{keeper.RelativePath} is not in a duplicate, similar-shot or cropped-copy group.";
             return;
         }
 
@@ -971,13 +1013,12 @@ public partial class MainForm : Form
 
         if (GroupOf(selected) is not { } group)
         {
-            statusLabel.Text = $"{selected.RelativePath} is not in a duplicate or similar-shot group.";
+            statusLabel.Text = $"{selected.RelativePath} is not in a duplicate, similar-shot or cropped-copy group.";
             return;
         }
 
         // The captions and the "best" mark are the ones the group's thumbnail tab shows.
-        bool isDuplicateGroup = _duplicates?.Matches.ContainsKey(selected) == true;
-        var tab = _galleryTabs.First(t => t.Page == (isDuplicateGroup ? duplicatesTabPage : similarShotsTabPage));
+        var tab = _galleryTabs.First(t => t.Page == group.Page);
         var items = group.Files.Select(f => new CompareItem(f, tab.Label(f), tab.Highlight?.Invoke(f) == true)).ToList();
 
         _previewCts?.Cancel();
@@ -1056,7 +1097,7 @@ public partial class MainForm : Form
 
         if (GroupOf(selected) is not { } group)
         {
-            statusLabel.Text = $"{selected.RelativePath} is not in a duplicate or similar-shot group.";
+            statusLabel.Text = $"{selected.RelativePath} is not in a duplicate, similar-shot or cropped-copy group.";
             return;
         }
 
@@ -1086,21 +1127,24 @@ public partial class MainForm : Form
 
         if (GroupOf(selected) is not { } group)
         {
-            statusLabel.Text = $"{selected.RelativePath} is not in a duplicate or similar-shot group.";
+            statusLabel.Text = $"{selected.RelativePath} is not in a duplicate, similar-shot or cropped-copy group.";
             return;
         }
 
         int index = FirstIndexOf(group.Files);
-        bool isDuplicateGroup = _duplicates?.Matches.ContainsKey(selected) == true;
         foreach (var file in group.Files)
         {
-            if (isDuplicateGroup)
+            if (group.Page == duplicatesTabPage)
             {
                 _duplicates = _duplicates?.Without(file);
             }
-            else
+            else if (group.Page == similarShotsTabPage)
             {
                 _similarShots = _similarShots?.Without(file);
+            }
+            else
+            {
+                _crops = _crops?.Without(file);
             }
         }
 
@@ -1111,16 +1155,25 @@ public partial class MainForm : Form
         UpdateCommandState();
     }
 
-    /// <summary>The duplicate or similar-shot group <paramref name="file"/> belongs to, if any.</summary>
-    private (IReadOnlyList<ImageFile> Files, string What, string GroupName)? GroupOf(ImageFile file)
+    /// <summary>
+    /// The duplicate, similar-shot or cropped-copy group <paramref name="file"/> belongs to, if
+    /// any, and the tab that shows it. A file can be in more than one kind: the group commands
+    /// mean the kind whose tab is showing, and otherwise the first of those three it is in.
+    /// </summary>
+    private (IReadOnlyList<ImageFile> Files, string What, string GroupName, TabPage Page)? GroupOf(ImageFile file)
     {
-        if (_duplicates?.Matches.TryGetValue(file, out var duplicate) == true)
+        var active = ActiveGalleryTab?.Page;
+        if (active != similarShotsTabPage && active != croppedTabPage && _duplicates?.Matches.TryGetValue(file, out var duplicate) == true)
         {
-            return (duplicate.Group.Files.ToList(), "copies", $"duplicate group {duplicate.Group.Id}");
+            return (duplicate.Group.Files.ToList(), "copies", $"duplicate group {duplicate.Group.Id}", duplicatesTabPage);
         }
-        if (_similarShots?.Matches.TryGetValue(file, out var similar) == true)
+        if (active != croppedTabPage && _similarShots?.Matches.TryGetValue(file, out var similar) == true)
         {
-            return (similar.Group.Files.ToList(), "similar shots", $"similar-shot group {similar.Group.Id}");
+            return (similar.Group.Files.ToList(), "similar shots", $"similar-shot group {similar.Group.Id}", similarShotsTabPage);
+        }
+        if (_crops?.Matches.TryGetValue(file, out var crop) == true)
+        {
+            return (crop.Group.Files.ToList(), "members", $"cropped-copy group {crop.Group.Id}", croppedTabPage);
         }
         return null;
     }
@@ -1308,6 +1361,7 @@ public partial class MainForm : Form
     private bool IsFlagged(ImageFile file) =>
         (_duplicates?.Matches.TryGetValue(file, out var m) == true && !m.IsBest)
         || (_similarShots?.Matches.TryGetValue(file, out var s) == true && !s.IsSharpest)
+        || (_crops?.Matches.TryGetValue(file, out var c) == true && !c.IsOriginal)
         || _blur?.IsBlurry(file, _settings.BlurThreshold) == true
         || _screenshots?.IsScreenshot(file) == true
         || _readability?.IsUnreadable(file) == true
@@ -1324,6 +1378,7 @@ public partial class MainForm : Form
     {
         _duplicates = _duplicates?.Without(file);
         _similarShots = _similarShots?.Without(file);
+        _crops = _crops?.Without(file);
         _blur = _blur?.Without(file);
         _screenshots = _screenshots?.Without(file);
         _readability = _readability?.Without(file);
@@ -1444,7 +1499,11 @@ public partial class MainForm : Form
         {
             EndOperation(cts);
             // Also after a cancel or failure: what was measured before it stopped is still good.
-            _ = Task.Run(AnalysisCache.Shared.Save);
+            _ = Task.Run(() =>
+            {
+                AnalysisCache.Shared.Save();
+                CropFeatureStore.Shared.SaveAndUnload();
+            });
         }
     }
 
@@ -1456,6 +1515,7 @@ public partial class MainForm : Form
         }
         int count = AnalysisCache.Shared.FileCount;
         AnalysisCache.Shared.Clear();
+        CropFeatureStore.Shared.Clear();
         statusLabel.Text = $"Cleared the stored analysis results for {count:N0} file(s). The next analysis measures every file again.";
     }
 
@@ -1507,13 +1567,14 @@ public partial class MainForm : Form
     {
         var duplicates = _duplicates;
         var similarShots = _similarShots;
+        var crops = _crops;
         var blur = _blur;
         var screenshots = _screenshots;
         var readability = _readability;
         var livePhotos = _livePhotos;
         var dates = _dates;
         double threshold = _settings.BlurThreshold;
-        bool hasResults = duplicates is not null || similarShots is not null || blur is not null || screenshots is not null || readability is not null || livePhotos is not null || dates is not null;
+        bool hasResults = duplicates is not null || similarShots is not null || crops is not null || blur is not null || screenshots is not null || readability is not null || livePhotos is not null || dates is not null;
         bool onlyFlagged = onlyFlaggedCheckBox.Checked && hasResults;
 
         imageListView.BeginUpdate();
@@ -1536,6 +1597,10 @@ public partial class MainForm : Form
             if (screenshot) issues.Add("Screenshot");
             if (unreadable) issues.Add($"Unreadable: {reason}");
             if (dates?.Problems.TryGetValue(file, out var dateProblem) == true) issues.Add(dateProblem.Description);
+            if (crops?.Matches.TryGetValue(file, out var crop) == true)
+            {
+                issues.Add(crop.IsOriginal ? crop.Describe() : $"{crop.Describe()}: {crop.Group.Original.RelativePath}");
+            }
             return issues;
         }
 
@@ -1746,6 +1811,7 @@ public partial class MainForm : Form
         runAllMenuItem.Enabled = canAnalyse;
         findDuplicatesMenuItem.Enabled = canAnalyse;
         findSimilarShotsMenuItem.Enabled = canAnalyse;
+        findCroppedCopiesMenuItem.Enabled = canAnalyse;
         findBlurryMenuItem.Enabled = canAnalyse;
         findScreenshotsMenuItem.Enabled = canAnalyse;
         findUnreadableMenuItem.Enabled = canAnalyse;
@@ -1888,6 +1954,7 @@ public partial class MainForm : Form
         _operationCts?.Cancel();
         _previewCts?.Cancel();
         AnalysisCache.Shared.Save();
+        CropFeatureStore.Shared.SaveAndUnload();
         base.OnFormClosing(e);
     }
 

@@ -6,7 +6,8 @@ A Windows Forms (.NET 10, Windows 10 SDK 19041 or later) desktop app for tidying
 
 - Scan a folder (recursively) for images and videos on a background thread, with progress and cancel
 - Every analysis below runs automatically once the scan finishes, cheapest first (Live Photo clips,
-  duplicates, similar shots, blur, screenshots, readability), with a "Step n of 6" progress line and a one-line
+  duplicates, similar shots, cropped copies, blur, screenshots, readability, capture dates), with a
+  "Step n of 8" progress line and a one-line
   summary at the end. Cancel stops the sequence. Analyse > Run All Analyses (F5) repeats it; the
   individual menu items still re-run one analysis on its own.
 - Preview the selected image, decoded via SkiaSharp with EXIF orientation applied
@@ -30,6 +31,21 @@ A Windows Forms (.NET 10, Windows 10 SDK 19041 or later) desktop app for tidying
   sharpest of each group is highlighted; the rest are tinted purple and left for you to judge,
   so no bulk action removes them. Right-click "Keep this" works on these groups too. Duplicate
   copies are left out so a group never repeats what the duplicate check found.
+- Find cropped copies (Analyse > Find Cropped Copies, Ctrl+Shift+C): pictures that are a part of
+  another picture, whether or not the crop was resized or re-saved afterwards. A hash of the
+  whole picture does not survive a crop, so this works from recognisable spots: corners found
+  in each picture at several sizes, each with a 128-bit fingerprint of its surroundings. Two
+  pictures are a pair when enough spots of one turn up in the other in the same arrangement,
+  the area that arrangement marks out lies inside the other picture and covers at most 95% of
+  it, and the two then agree pixel for pixel over that area. If both record a capture time
+  the times must be the same, so a retake from closer in is not taken for a crop; without that
+  check the pixels must agree more closely. Pictures with the same pixel size are never paired.
+  The wider picture is treated as the original and highlighted, and its crops are flagged for
+  you to judge: the crop may be the framing you wanted, so no bulk action removes either. On
+  test crops cut from real photos and hidden among the library's 17,000 pictures, 84 of the 85
+  keeping 60% or more of each side were found, about 9 in 10 at 45%, and few below that. The
+  first run decodes every picture (about 90 s for 17,000); the spots are then kept in
+  `%LocalAppData%\ImageProcessor\crop-features.bin` and later runs take about 10 s.
 - Find blurry images (Analyse > Find Blurry Images, Ctrl+B): variance of the Laplacian on a 512 px
   grayscale decode. Images below the threshold (default 100, adjustable via Analyse > Blur Threshold,
   saved to `%LocalAppData%\ImageProcessor\settings.json`) are flagged and tinted red. The score is
@@ -92,17 +108,20 @@ A Windows Forms (.NET 10, Windows 10 SDK 19041 or later) desktop app for tidying
   can be compared side by side. The sharpest of each group comes first with a green frame. With
   one thumbnail selected, F10 keeps only that one of its group, F12 keeps the whole group and
   Shift+Delete removes the whole group, as in the Files tab.
+- Cropped Copies tab: one section per original, which comes first with a green frame, followed
+  by its crops from the widest to the tightest; each crop's label says how much of the original
+  it shows. F9, F10, F12 and Shift+Delete work on the selected thumbnail's group here too.
 - Live Photo Clips tab: the same thumbnail view for every Live Photo clip whose photo is still
   present, shown as its middle frame with the duration. The photos themselves are not listed, so
   nothing here removes one.
 - Orphaned Clips tab: the same view for short clips with no photo, in two sections: Live Photo
   clips confirmed by their metadata, and clips that may be ordinary videos and want a look before
   they go.
-- In the Duplicates and Similar Shots tabs, Ctrl+Shift+A (File > Select All But Best of Each
-  Group) selects every thumbnail except the green-framed best copy or sharpest shot of each
-  group, so Delete clears the rest in one go after the usual confirmation.
-- Compare view (F9, or File > Compare Group Side by Side): opens the selected file's duplicate
-  or similar-shot group as full-resolution pictures side by side, up to eight. Zooming (wheel,
+- In the Duplicates, Similar Shots and Cropped Copies tabs, Ctrl+Shift+A (File > Select All But
+  Best of Each Group) selects every thumbnail except the green-framed best copy, sharpest shot
+  or original of each group, so Delete clears the rest in one go after the usual confirmation.
+- Compare view (F9, or File > Compare Group Side by Side): opens the selected file's duplicate,
+  similar-shot or cropped-copy group as full-resolution pictures side by side, up to eight. Zooming (wheel,
   +/-) and panning (drag) move every picture to the same part of the frame, so the same detail
   can be checked across shots; double-click or 1 shows actual pixels, 0 fits. Left/Right picks a
   picture, Delete marks it for the Recycle Bin and Enter moves the marked ones; F10 keeps only
@@ -120,7 +139,8 @@ A Windows Forms (.NET 10, Windows 10 SDK 19041 or later) desktop app for tidying
   and modified time are unchanged, so re-running an analysis on a folder seen before only
   measures new or changed files. Grouping is redone each run from the stored measurements. Files
   moved to the upload folder keep their measurements; files that have gone are dropped the next
-  time their folder is opened. Analyse > Clear Stored Analysis Results starts afresh.
+  time their folder is opened. Analyse > Clear Stored Analysis Results starts afresh, and also
+  removes the cropped-copy check's own file.
 - "Show only flagged" hides files with no issue once an analysis has run.
 - Bulk removal from the File menu, each after a confirmation showing count and size: Move Duplicate
   Copies (every non-best member of every group), Move Live Photo Clips (clips whose photo is still
@@ -193,6 +213,11 @@ dotnet run --project src/ImageProcessor -- "C:\Photos"
 - `src/ImageProcessor/Analysis/ImageQuality.cs` - EXIF, resolution, name, sharpness and size ranking used to pick the best copy
 - `src/ImageProcessor/Analysis/DuplicateFinder.cs` - parallel hashing, capture-time veto, union-find grouping, quality ranking, `DuplicateReport` model
 - `src/ImageProcessor/Analysis/SimilarShotFinder.cs` - burst/retake grouping by capture time and hash distance, `SimilarShotReport` model
+- `src/ImageProcessor/Analysis/CroppedCopyFinder.cs` - cropped-copy search across the library and its checks, `CroppedCopyReport` model
+- `src/ImageProcessor/Analysis/CropFeatures.cs` - corner spots with 128-bit fingerprints, found at several sizes of a picture
+- `src/ImageProcessor/Analysis/CropMatcher.cs` - where one picture sits inside another, from their spots, and how well the pixels agree there
+- `src/ImageProcessor/Analysis/CropFeatureStore.cs` - on-disk store of every picture's spots
+- `src/ImageProcessor/Imaging/GrayImage.cs` - brightness-only image with area resampling, blur and correlation
 - `src/ImageProcessor/Analysis/BlurDetector.cs` - per-file sharpness scores, `BlurReport` model
 - `src/ImageProcessor/Analysis/ScreenshotDetector.cs` - flatness/hard-edge/EXIF/dimension features and the screenshot rule
 - `src/ImageProcessor/Analysis/ReadabilityChecker.cs` - decode probe with failure reasons, `ReadabilityReport` model

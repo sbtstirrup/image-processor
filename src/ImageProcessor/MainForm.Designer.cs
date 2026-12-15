@@ -23,6 +23,7 @@ partial class MainForm
         screenshotsTabPage = new TabPage();
         blurryTabPage = new TabPage();
         similarShotsTabPage = new TabPage();
+        croppedTabPage = new TabPage();
         duplicatesTabPage = new TabPage();
         livePhotosTabPage = new TabPage();
         orphanClipsTabPage = new TabPage();
@@ -55,6 +56,7 @@ partial class MainForm
         runAllSeparator = new ToolStripSeparator();
         findDuplicatesMenuItem = new ToolStripMenuItem();
         findSimilarShotsMenuItem = new ToolStripMenuItem();
+        findCroppedCopiesMenuItem = new ToolStripMenuItem();
         findBlurryMenuItem = new ToolStripMenuItem();
         findScreenshotsMenuItem = new ToolStripMenuItem();
         findUnreadableMenuItem = new ToolStripMenuItem();
@@ -241,7 +243,7 @@ partial class MainForm
         //
         // analyseMenuItem
         //
-        analyseMenuItem.DropDownItems.AddRange(new ToolStripItem[] { runAllMenuItem, runAllSeparator, findDuplicatesMenuItem, findSimilarShotsMenuItem, findBlurryMenuItem, findScreenshotsMenuItem, findUnreadableMenuItem, findLivePhotosMenuItem, findDateProblemsMenuItem, analyseSeparator, blurThresholdMenuItem, clearCacheMenuItem });
+        analyseMenuItem.DropDownItems.AddRange(new ToolStripItem[] { runAllMenuItem, runAllSeparator, findDuplicatesMenuItem, findSimilarShotsMenuItem, findCroppedCopiesMenuItem, findBlurryMenuItem, findScreenshotsMenuItem, findUnreadableMenuItem, findLivePhotosMenuItem, findDateProblemsMenuItem, analyseSeparator, blurThresholdMenuItem, clearCacheMenuItem });
         analyseMenuItem.Name = "analyseMenuItem";
         analyseMenuItem.Text = "&Analyse";
         //
@@ -269,6 +271,13 @@ partial class MainForm
         findSimilarShotsMenuItem.ShortcutKeys = Keys.Control | Keys.Shift | Keys.D;
         findSimilarShotsMenuItem.Text = "Find Similar S&hots";
         findSimilarShotsMenuItem.Click += FindSimilarShotsMenuItem_Click;
+        //
+        // findCroppedCopiesMenuItem
+        //
+        findCroppedCopiesMenuItem.Name = "findCroppedCopiesMenuItem";
+        findCroppedCopiesMenuItem.ShortcutKeys = Keys.Control | Keys.Shift | Keys.C;
+        findCroppedCopiesMenuItem.Text = "Find &Cropped Copies";
+        findCroppedCopiesMenuItem.Click += FindCroppedCopiesMenuItem_Click;
         //
         // findBlurryMenuItem
         //
@@ -431,6 +440,7 @@ partial class MainForm
         viewTabControl.Controls.Add(blurryTabPage);
         viewTabControl.Controls.Add(duplicatesTabPage);
         viewTabControl.Controls.Add(similarShotsTabPage);
+        viewTabControl.Controls.Add(croppedTabPage);
         viewTabControl.Controls.Add(livePhotosTabPage);
         viewTabControl.Controls.Add(orphanClipsTabPage);
         viewTabControl.Controls.Add(unreadableTabPage);
@@ -489,6 +499,12 @@ partial class MainForm
         duplicatesTabPage.Name = "duplicatesTabPage";
         duplicatesTabPage.Text = "Duplicates";
         duplicatesTabPage.UseVisualStyleBackColor = true;
+        //
+        // croppedTabPage
+        //
+        croppedTabPage.Name = "croppedTabPage";
+        croppedTabPage.Text = "Cropped Copies";
+        croppedTabPage.UseVisualStyleBackColor = true;
         //
         // similarShotsTabPage
         //
@@ -558,6 +574,7 @@ partial class MainForm
     private TabPage screenshotsTabPage;
     private TabPage blurryTabPage;
     private TabPage similarShotsTabPage;
+    private TabPage croppedTabPage;
     private TabPage duplicatesTabPage;
     private TabPage livePhotosTabPage;
     private TabPage orphanClipsTabPage;
@@ -590,6 +607,7 @@ partial class MainForm
     private ToolStripSeparator runAllSeparator;
     private ToolStripMenuItem findDuplicatesMenuItem;
     private ToolStripMenuItem findSimilarShotsMenuItem;
+    private ToolStripMenuItem findCroppedCopiesMenuItem;
     private ToolStripMenuItem findBlurryMenuItem;
     private ToolStripMenuItem findScreenshotsMenuItem;
     private ToolStripMenuItem findUnreadableMenuItem;
