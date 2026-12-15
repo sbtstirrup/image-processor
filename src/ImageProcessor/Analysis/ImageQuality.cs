@@ -17,6 +17,21 @@ public sealed partial record ImageQuality(int Width, int Height, double Sharpnes
 
     public long PixelCount => (long)Width * Height;
 
+    /// <summary>The quality of <paramref name="file"/>, from the cache when the file is unchanged since it was last measured.</summary>
+    public static ImageQuality? Measure(Scanning.ImageFile file, CancellationToken cancellationToken = default) =>
+        AnalysisCache.Shared.GetOrCompute(file, AnalysisCache.Quality, () => Measure(file.Path, file.Length, cancellationToken));
+
+    /// <summary>
+    /// Sharpness alone (variance of the Laplacian on a <see cref="DecodeSize"/> px decode), cached
+    /// the same way. Null if the file cannot be decoded.
+    /// </summary>
+    public static double? MeasureSharpness(Scanning.ImageFile file, CancellationToken cancellationToken = default) =>
+        AnalysisCache.Shared.GetOrCompute<double?>(file, AnalysisCache.Sharpness, () =>
+        {
+            using var bitmap = ImageDecoder.Decode(file.Path, DecodeSize, cancellationToken);
+            return bitmap is null ? null : LaplacianVariance(bitmap);
+        });
+
     /// <summary>Returns the quality of a file, or null if it cannot be decoded.</summary>
     public static ImageQuality? Measure(string path, long fileSize, CancellationToken cancellationToken = default)
     {

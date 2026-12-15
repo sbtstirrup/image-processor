@@ -41,6 +41,10 @@ public static class CaptureDate
         return ReadSidecar(file.Path);
     }
 
+    /// <summary><see cref="GetFromMetadata"/>, from the cache when the file is unchanged since it was last read.</summary>
+    public static DateTime? GetFromMetadataCached(ImageFile file) =>
+        Analysis.AnalysisCache.Shared.GetOrCompute(file, Analysis.AnalysisCache.CaptureTime, () => GetFromMetadata(file));
+
     public static async Task<DateTime?> GetAsync(ImageFile file)
     {
         if (!file.IsVideo)

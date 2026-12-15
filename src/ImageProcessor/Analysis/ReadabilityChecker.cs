@@ -182,9 +182,12 @@ public sealed class ReadabilityChecker
         {
             try
             {
-                reasons[i] = files[i].IsVideo
-                    ? await ProbeVideoAsync(files[i].Path, token)
-                    : ProbeImage(files[i].Path, token);
+                reasons[i] = await AnalysisCache.Shared.GetOrComputeAsync(files[i], AnalysisCache.Readability, async () =>
+                    files[i].IsVideo
+                        ? await ProbeVideoAsync(files[i].Path, token)
+                        : ProbeImage(files[i].Path, token),
+                    // "Cannot open" may only mean the file was in use at the time.
+                    store: reason => reason?.StartsWith("Cannot open", StringComparison.Ordinal) != true);
             }
             catch (OperationCanceledException)
             {

@@ -141,8 +141,8 @@ public sealed class SimilarShotFinder
                 }
                 else
                 {
-                    signatures[i] = ImageSignature.Compute(file.Path, cancellationToken);
-                    taken[i] = CaptureDate.GetFromMetadata(file);
+                    signatures[i] = ImageSignature.Compute(file, cancellationToken);
+                    taken[i] = CaptureDate.GetFromMetadataCached(file);
                 }
             }
             catch (OperationCanceledException)
@@ -198,8 +198,7 @@ public sealed class SimilarShotFinder
         {
             try
             {
-                using var bitmap = Imaging.ImageDecoder.Decode(candidates[i].Path, ImageQuality.DecodeSize, cancellationToken);
-                sharpness[i] = bitmap is null ? 0 : ImageQuality.LaplacianVariance(bitmap);
+                sharpness[i] = ImageQuality.MeasureSharpness(candidates[i], cancellationToken) ?? 0;
             }
             catch (OperationCanceledException)
             {

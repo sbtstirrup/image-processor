@@ -58,6 +58,7 @@ partial class MainForm
         findLivePhotosMenuItem = new ToolStripMenuItem();
         analyseSeparator = new ToolStripSeparator();
         blurThresholdMenuItem = new ToolStripMenuItem();
+        clearCacheMenuItem = new ToolStripMenuItem();
         topPanel = new TableLayoutPanel();
         folderLabel = new Label();
         folderTextBox = new TextBox();
@@ -214,7 +215,7 @@ partial class MainForm
         //
         // analyseMenuItem
         //
-        analyseMenuItem.DropDownItems.AddRange(new ToolStripItem[] { runAllMenuItem, runAllSeparator, findDuplicatesMenuItem, findSimilarShotsMenuItem, findBlurryMenuItem, findScreenshotsMenuItem, findUnreadableMenuItem, findLivePhotosMenuItem, analyseSeparator, blurThresholdMenuItem });
+        analyseMenuItem.DropDownItems.AddRange(new ToolStripItem[] { runAllMenuItem, runAllSeparator, findDuplicatesMenuItem, findSimilarShotsMenuItem, findBlurryMenuItem, findScreenshotsMenuItem, findUnreadableMenuItem, findLivePhotosMenuItem, analyseSeparator, blurThresholdMenuItem, clearCacheMenuItem });
         analyseMenuItem.Name = "analyseMenuItem";
         analyseMenuItem.Text = "&Analyse";
         //
@@ -280,6 +281,12 @@ partial class MainForm
         blurThresholdMenuItem.Name = "blurThresholdMenuItem";
         blurThresholdMenuItem.Text = "Blur &Threshold...";
         blurThresholdMenuItem.Click += BlurThresholdMenuItem_Click;
+        //
+        // clearCacheMenuItem
+        //
+        clearCacheMenuItem.Name = "clearCacheMenuItem";
+        clearCacheMenuItem.Text = "&Clear Stored Analysis Results";
+        clearCacheMenuItem.Click += ClearCacheMenuItem_Click;
         //
         // topPanel
         //
@@ -540,6 +547,7 @@ partial class MainForm
     private ToolStripMenuItem findLivePhotosMenuItem;
     private ToolStripSeparator analyseSeparator;
     private ToolStripMenuItem blurThresholdMenuItem;
+    private ToolStripMenuItem clearCacheMenuItem;
     private TableLayoutPanel topPanel;
     private Label folderLabel;
     private TextBox folderTextBox;

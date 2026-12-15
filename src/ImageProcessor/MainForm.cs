@@ -453,6 +453,9 @@ public partial class MainForm : Form
             int videos = _files.Count(f => f.IsVideo);
             statusLabel.Text = $"{total - videos:N0} image(s) and {videos:N0} video(s) found in {folder}";
             scanned = true;
+            // A complete scan shows which cached files under this folder have gone.
+            var present = _files.ToArray();
+            _ = Task.Run(() => AnalysisCache.Shared.Prune(folder, present));
         }
         catch (OperationCanceledException)
         {
@@ -1269,7 +1272,20 @@ public partial class MainForm : Form
         finally
         {
             EndOperation(cts);
+            // Also after a cancel or failure: what was measured before it stopped is still good.
+            _ = Task.Run(AnalysisCache.Shared.Save);
         }
+    }
+
+    private void ClearCacheMenuItem_Click(object? sender, EventArgs e)
+    {
+        if (IsBusy || _runningAll)
+        {
+            return;
+        }
+        int count = AnalysisCache.Shared.FileCount;
+        AnalysisCache.Shared.Clear();
+        statusLabel.Text = $"Cleared the stored analysis results for {count:N0} file(s). The next analysis measures every file again.";
     }
 
     private static string DescribeDuplicates(DuplicateReport report)
@@ -1693,6 +1709,7 @@ public partial class MainForm : Form
     {
         _operationCts?.Cancel();
         _previewCts?.Cancel();
+        AnalysisCache.Shared.Save();
         base.OnFormClosing(e);
     }
 

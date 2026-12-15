@@ -79,6 +79,13 @@ A Windows Forms (.NET 10, Windows 10 SDK 19041 or later) desktop app for tidying
 - Unreadable tab: the same thumbnail view for every file the readability check flagged, in one
   section per reason (empty file, decode failed and so on). Most show "No preview" in a smaller
   240 x 240 px box; any the preview decoder can still open show a picture.
+- Analysis results are remembered between sessions. Each file's measurements (hashes, capture
+  time, sharpness, screenshot signals, readability, clip duration) are stored in
+  `%LocalAppData%\ImageProcessor\analysis-cache.json.gz` and reused while the file's path, size
+  and modified time are unchanged, so re-running an analysis on a folder seen before only
+  measures new or changed files. Grouping is redone each run from the stored measurements. Files
+  moved to the upload folder keep their measurements; files that have gone are dropped the next
+  time their folder is opened. Analyse > Clear Stored Analysis Results starts afresh.
 - "Show only flagged" hides files with no issue once an analysis has run.
 - Bulk removal from the File menu, each after a confirmation showing count and size: Move Duplicate
   Copies (every non-best member of every group), Move Live Photo Clips (clips whose photo is still
@@ -140,6 +147,7 @@ dotnet run --project src/ImageProcessor -- "C:\Photos"
 - `src/ImageProcessor/ThumbnailGallery.cs` - owner-drawn, multi-select thumbnail grid used by the Screenshots and Blurry tabs
 - `src/ImageProcessor/Scanning/FolderScanner.cs` - background recursive file enumeration, reported in batches
 - `src/ImageProcessor/Imaging/ImageDecoder.cs` - SkiaSharp decoding (downscaled, orientation-corrected) and GDI+ conversion
+- `src/ImageProcessor/Analysis/AnalysisCache.cs` - per-file measurement cache on disk, keyed by path, size and modified time
 - `src/ImageProcessor/Analysis/PerceptualHash.cs` - 64-bit dHash and Hamming distance
 - `src/ImageProcessor/Analysis/ImageSignature.cs` - dHash + DCT pHash under all eight rotations/mirrors, and their comparison
 - `src/ImageProcessor/Analysis/ImageQuality.cs` - EXIF, resolution, name, sharpness and size ranking used to pick the best copy

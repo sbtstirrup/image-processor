@@ -161,8 +161,8 @@ public sealed class DuplicateFinder
         {
             try
             {
-                signatures[i] = files[i].IsVideo ? null : ImageSignature.Compute(files[i].Path, cancellationToken);
-                taken[i] = files[i].IsVideo ? null : CaptureDate.GetFromMetadata(files[i]);
+                signatures[i] = files[i].IsVideo ? null : ImageSignature.Compute(files[i], cancellationToken);
+                taken[i] = files[i].IsVideo ? null : CaptureDate.GetFromMetadataCached(files[i]);
             }
             catch (OperationCanceledException)
             {
@@ -181,8 +181,11 @@ public sealed class DuplicateFinder
         {
             try
             {
-                using var stream = File.OpenRead(files[i].Path);
-                content[i] = Convert.ToHexString(SHA256.HashData(stream));
+                content[i] = AnalysisCache.Shared.GetOrCompute(files[i], AnalysisCache.ContentHash, () =>
+                {
+                    using var stream = File.OpenRead(files[i].Path);
+                    return Convert.ToHexString(SHA256.HashData(stream));
+                });
             }
             catch (Exception)
             {
@@ -239,7 +242,7 @@ public sealed class DuplicateFinder
         {
             try
             {
-                quality[i] = files[i].IsVideo ? null : ImageQuality.Measure(files[i].Path, files[i].Length, cancellationToken);
+                quality[i] = files[i].IsVideo ? null : ImageQuality.Measure(files[i], cancellationToken);
             }
             catch (OperationCanceledException)
             {

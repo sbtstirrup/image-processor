@@ -61,6 +61,15 @@ public sealed class ImageSignature
         _frequency = frequency;
     }
 
+    /// <summary>The hashes in a form that can be stored and read back: see <see cref="AnalysisCache"/>.</summary>
+    public sealed record Data(ulong[] Difference, ulong[] Frequency);
+
+    public Data ToData() => new(_difference, _frequency);
+
+    /// <summary>Null when <paramref name="data"/> is absent or not the shape this version writes.</summary>
+    public static ImageSignature? FromData(Data? data) =>
+        data is { Difference.Length: TransformCount, Frequency.Length: TransformCount } ? new ImageSignature(data.Difference, data.Frequency) : null;
+
     /// <summary>The untransformed dHash.</summary>
     public ulong DifferenceHash => _difference[0];
 
@@ -69,6 +78,10 @@ public sealed class ImageSignature
 
     /// <summary>Longest side to decode to before hashing.</summary>
     public const int DecodeSize = 64;
+
+    /// <summary>The signature of <paramref name="file"/>, from the cache when the file is unchanged since it was last computed.</summary>
+    public static ImageSignature? Compute(Scanning.ImageFile file, CancellationToken cancellationToken = default) =>
+        FromData(AnalysisCache.Shared.GetOrCompute(file, AnalysisCache.Signature, () => Compute(file.Path, cancellationToken)?.ToData()));
 
     public static ImageSignature? Compute(string path, CancellationToken cancellationToken = default)
     {

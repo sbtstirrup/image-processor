@@ -118,10 +118,10 @@ public sealed class LivePhotoDetector
         int completed = 0;
         await Parallel.ForAsync(0, videos.Length, new ParallelOptions { MaxDegreeOfParallelism = MaxDegreeOfParallelism, CancellationToken = cancellationToken }, async (i, token) =>
         {
-            durations[i] = await ReadDurationAsync(videos[i].Path);
+            durations[i] = await AnalysisCache.Shared.GetOrComputeAsync(videos[i], AnalysisCache.VideoDuration, () => ReadDurationAsync(videos[i].Path));
             if (durations[i] is { } duration && duration <= MaxClipDuration)
             {
-                marked[i] = HasLivePhotoMarker(videos[i].Path);
+                marked[i] = AnalysisCache.Shared.GetOrCompute(videos[i], AnalysisCache.LivePhotoMarker, () => HasLivePhotoMarker(videos[i].Path));
             }
             progress?.Report(new AnalysisProgress(Interlocked.Increment(ref completed), videos.Length));
         });

@@ -184,6 +184,8 @@ public static class PhotoOrganiser
                     Directory.CreateDirectory(folder);
                     var target = UniquePath(folder, fileName, taken);
                     File.Move(move.File.Path, target);
+                    // A move keeps the contents and times, so what was measured still holds at the new path.
+                    Analysis.AnalysisCache.Shared.Rename(move.File.Path, target);
                     MoveSidecars(move.File.Path, target);
                     return target;
                 }, CancellationToken.None);

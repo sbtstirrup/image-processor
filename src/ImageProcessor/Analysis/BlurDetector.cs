@@ -56,8 +56,7 @@ public sealed class BlurDetector
         {
             try
             {
-                using var bitmap = ImageDecoder.Decode(files[i].Path, ImageQuality.DecodeSize, cancellationToken);
-                scores[i] = bitmap is null ? null : ImageQuality.LaplacianVariance(bitmap);
+                scores[i] = ImageQuality.MeasureSharpness(files[i], cancellationToken);
             }
             catch (OperationCanceledException)
             {

@@ -202,7 +202,7 @@ public sealed class ScreenshotDetector
         {
             try
             {
-                results[i] = Measure(files[i].Path, cancellationToken);
+                results[i] = AnalysisCache.Shared.GetOrCompute(files[i], AnalysisCache.Screenshot, () => Measure(files[i].Path, cancellationToken));
             }
             catch (OperationCanceledException)
             {
