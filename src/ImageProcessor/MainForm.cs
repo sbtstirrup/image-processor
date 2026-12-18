@@ -168,7 +168,7 @@ public partial class MainForm : Form
             group: file =>
             {
                 var g = _similarShots!.Matches[file].Group;
-                return ($"{g.Id}", $"Similar shots {g.Id}: {g.Files.Count} taken within {g.Span.TotalSeconds:0.#} s");
+                return ($"{g.Id}", $"Similar shots {g.Id}: {g.Files.Count} {g.DescribeSpan()}");
             },
             highlight: file => _similarShots?.Matches.TryGetValue(file, out var match) == true && match.IsSharpest);
 
@@ -336,7 +336,7 @@ public partial class MainForm : Form
         {
             statusLabel.Text = $"{selected.Count:N0} {tab.Noun}(s) selected ({FormatSize(selected.Sum(f => f.Length))}). Press Delete to move them to the Recycle Bin."
                 + (selected is [var only] && GroupOf(only) is not null
-                    ? " F9 compares its group side by side, F10 keeps only this one, F12 keeps the whole group, Shift+Delete removes the whole group."
+                    ? " F9 compares its group side by side, F10 keeps only this one, F11 keeps this one and leaves the rest in the group, F12 keeps the whole group, Shift+Delete removes the whole group."
                     : "");
         }
         else if (tab.Wanted() is null)
@@ -738,6 +738,7 @@ public partial class MainForm : Form
         var group = selected is null ? null : GroupOf(selected);
         deleteGroupContextMenuItem.Enabled = !busy && group is not null;
         keepGroupContextMenuItem.Enabled = !busy && group is not null;
+        keepOneContextMenuItem.Enabled = !busy && group is not null;
         deleteGroupContextMenuItem.Text = group is null
             ? "Move whole &group to Recycle Bin"
             : $"Move whole &group ({group.Value.Files.Count:N0} files) to Recycle Bin";
@@ -797,7 +798,7 @@ public partial class MainForm : Form
             : $"{report.Groups.Count:N0} group(s) of similar shots covering {report.Matches.Count:N0} file(s); the sharpest of each is highlighted, the other {report.Alternates.Count():N0} are yours to judge.";
         if (report.FilesUndated > 0)
         {
-            text += $" {report.FilesUndated:N0} image(s) have no capture time and were not considered.";
+            text += $" {report.FilesUndated:N0} image(s) have no capture time and were compared only within their own folder.";
         }
         return text;
     }
@@ -1147,6 +1148,49 @@ public partial class MainForm : Form
         _previewCts?.Cancel();
         RefreshList();
         statusLabel.Text = $"Kept all {group.Files.Count:N0} files in {group.GroupName}. {DescribeSavings(prefix: "Remaining potential savings")}";
+        SelectAt(index);
+        UpdateCommandState();
+    }
+
+    /// <summary>
+    /// Keeps the selected file and takes it out of its group: it stops being flagged, nothing
+    /// is moved, and the rest of the group stays as it was for a decision of its own. A group
+    /// left with one member is dissolved, since there is nothing left to compare it with.
+    /// </summary>
+    private void KeepOneMenuItem_Click(object? sender, EventArgs e)
+    {
+        if (IsBusy || _runningAll || CommandFile is not { } selected)
+        {
+            return;
+        }
+
+        if (GroupOf(selected) is not { } group)
+        {
+            statusLabel.Text = $"{selected.RelativePath} is not in a duplicate, similar-shot or cropped-copy group.";
+            return;
+        }
+
+        int index = FirstIndexOf([selected]);
+        if (group.Page == duplicatesTabPage)
+        {
+            _duplicates = _duplicates?.Without(selected);
+        }
+        else if (group.Page == similarShotsTabPage)
+        {
+            _similarShots = _similarShots?.Without(selected);
+        }
+        else
+        {
+            _crops = _crops?.Without(selected);
+        }
+
+        _previewCts?.Cancel();
+        RefreshList();
+        var rest = group.Files.Where(f => f != selected).ToList();
+        bool stillGrouped = rest.Count > 0 && GroupOf(rest[0]) is { } after && after.Page == group.Page;
+        statusLabel.Text = $"Kept {selected.RelativePath} and took it out of {group.GroupName}. "
+            + (stillGrouped ? $"The other {rest.Count:N0} stay in the group. " : "That left one file, so the group is gone. ")
+            + DescribeSavings(prefix: "Remaining potential savings");
         SelectAt(index);
         UpdateCommandState();
     }
@@ -1628,7 +1672,7 @@ public partial class MainForm : Form
         {
             foreach (var group in similarShots.Groups)
             {
-                var listGroup = new ListViewGroup($"Similar shots {group.Id}: {group.Files.Count} taken within {group.Span.TotalSeconds:0.#} s");
+                var listGroup = new ListViewGroup($"Similar shots {group.Id}: {group.Files.Count} {group.DescribeSpan()}");
                 imageListView.Groups.Add(listGroup);
 
                 foreach (var file in group.Files)
@@ -1827,6 +1871,7 @@ public partial class MainForm : Form
         deleteGroupMenuItem.Enabled = !busy && inGroup;
         keepThisFileMenuItem.Enabled = !busy && inGroup;
         keepGroupMenuItem.Enabled = !busy && inGroup;
+        keepOneMenuItem.Enabled = !busy && inGroup;
         compareGroupMenuItem.Enabled = !busy && inGroup;
         selectAllButBestMenuItem.Enabled = !busy && ActiveGalleryTab is { Highlight: not null } bestTab && bestTab.Gallery.Items.Count > 0;
     }

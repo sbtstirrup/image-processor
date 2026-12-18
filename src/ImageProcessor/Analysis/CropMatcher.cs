@@ -56,6 +56,29 @@ public static class CropMatcher
         return Estimate(original, crop, pairings);
     }
 
+    /// <summary>
+    /// The better of the two placements, <paramref name="b"/> inside <paramref name="a"/> or
+    /// the other way round, for two pictures that may each show the scene the larger. The
+    /// fingerprints are compared once for both.
+    /// </summary>
+    public static CropFit? EstimateEitherWay(CropFeature[] a, CropFeature[] b, int maxDistance = MaxDescriptorDistance)
+    {
+        var forward = new List<Pairing>();
+        var backward = new List<Pairing>();
+        for (int i = 0; i < a.Length; i++)
+        {
+            for (int j = 0; j < b.Length; j++)
+            {
+                if (CropFeatures.Distance(a[i], b[j]) > maxDistance) continue;
+                if (b[j].Level >= a[i].Level) forward.Add(new Pairing(i, j, b[j].Level - a[i].Level));
+                if (a[i].Level >= b[j].Level) backward.Add(new Pairing(j, i, a[i].Level - b[j].Level));
+            }
+        }
+        var first = Estimate(a, b, forward);
+        var second = Estimate(b, a, backward);
+        return (first?.Inliers ?? 0) >= (second?.Inliers ?? 0) ? first : second;
+    }
+
     private static CropFit? Estimate(CropFeature[] original, CropFeature[] crop, List<Pairing> pairings)
     {
         if (pairings.Count < 3)

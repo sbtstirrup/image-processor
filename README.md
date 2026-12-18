@@ -27,10 +27,18 @@ A Windows Forms (.NET 10, Windows 10 SDK 19041 or later) desktop app for tidying
   beats "IMG_1234 (1)", "Copy of" and "-edited"), then sharpness, then file size. The Quality
   column says why a copy lost and how far it differs from the best.
 - Find similar shots (Analyse > Find Similar Shots, Ctrl+Shift+D): photos taken within 30 s of
-  each other whose hashes are within 20 bits, i.e. bursts and retakes of the same scene. The
+  each other whose hashes are within 20 bits, i.e. bursts and retakes of the same scene. A
+  retake where the camera moved or zoomed is a different enough picture to be left alone. The
   sharpest of each group is highlighted; the rest are tinted purple and left for you to judge,
   so no bulk action removes them. Right-click "Keep this" works on these groups too. Duplicate
-  copies are left out so a group never repeats what the duplicate check found.
+  copies are left out so a group never repeats what the duplicate check found. Two cases where
+  the capture time cannot vouch for a pair also need the two pictures to show the same
+  recognisable spots in the same arrangement (the corner fingerprints of the cropped-copy
+  check, at least 10 of them):
+  - pictures with no capture time, which are compared with the others in their folder;
+  - pictures from a moment that more than 100 pictures claim to share within 30 s. Those
+    times were stamped in bulk by some tool, not by a camera, and the hash alone would chain
+    unrelated pictures together (1,281 recovered files in one group, in the test library).
 - Find cropped copies (Analyse > Find Cropped Copies, Ctrl+Shift+C): pictures that are a part of
   another picture, whether or not the crop was resized or re-saved afterwards. A hash of the
   whole picture does not survive a crop, so this works from recognisable spots: corners found
@@ -103,14 +111,14 @@ A Windows Forms (.NET 10, Windows 10 SDK 19041 or later) desktop app for tidying
 - Duplicates tab: the same thumbnail view with one section per duplicate group. The best copy
   comes first with a green frame; each label says how the file relates to it (exact duplicate,
   similar, mirrored) and gives its relative path. Duplicate videos show their middle frame. F10,
-  F12 and Shift+Delete work on the selected thumbnail's group.
+  F11, F12 and Shift+Delete work on the selected thumbnail's group.
 - Similar Shots tab: the same thumbnail view with one section per similar-shot group, so a burst
   can be compared side by side. The sharpest of each group comes first with a green frame. With
   one thumbnail selected, F10 keeps only that one of its group, F12 keeps the whole group and
   Shift+Delete removes the whole group, as in the Files tab.
 - Cropped Copies tab: one section per original, which comes first with a green frame, followed
   by its crops from the widest to the tightest; each crop's label says how much of the original
-  it shows. F9, F10, F12 and Shift+Delete work on the selected thumbnail's group here too.
+  it shows. F9, F10, F11, F12 and Shift+Delete work on the selected thumbnail's group here too.
 - Live Photo Clips tab: the same thumbnail view for every Live Photo clip whose photo is still
   present, shown as its middle frame with the duration. The photos themselves are not listed, so
   nothing here removes one.
@@ -153,6 +161,11 @@ A Windows Forms (.NET 10, Windows 10 SDK 19041 or later) desktop app for tidying
   Keep This, Move Rest of Group to Recycle Bin) does the same from the keyboard: the others go
   to the Recycle Bin straight away, with no confirmation, and the next file in the list is
   selected.
+- F11 (or File > Keep This One, Leave Rest in Group, also on the right-click menu) keeps the
+  selected file and takes it out of its group: it is no longer flagged, nothing is moved, and
+  the rest of the group stays as it was, so you can pick out the shots worth keeping one at a
+  time and then deal with what is left. A group left with a single member is dissolved. Like
+  F12, the decision lasts until the folder is rescanned or the analysis is run again.
 - F12 (or File > Keep All in Group, also on the right-click menu) keeps every member of the
   selected file's duplicate or similar-shot group: the group is dissolved so its files are no
   longer flagged, nothing is moved, and the next file in the list is selected. The decision
@@ -213,7 +226,7 @@ dotnet run --project src/ImageProcessor -- "C:\Photos"
 - `src/ImageProcessor/Analysis/VideoSignature.cs` - a video's length and the perceptual hashes of three of its frames, for near-duplicate matching
 - `src/ImageProcessor/Analysis/ImageQuality.cs` - EXIF, resolution, name, sharpness and size ranking used to pick the best copy
 - `src/ImageProcessor/Analysis/DuplicateFinder.cs` - parallel hashing, capture-time veto, union-find grouping, quality ranking, `DuplicateReport` model
-- `src/ImageProcessor/Analysis/SimilarShotFinder.cs` - burst/retake grouping by capture time and hash distance, `SimilarShotReport` model
+- `src/ImageProcessor/Analysis/SimilarShotFinder.cs` - burst/retake grouping by capture time and hash distance, with shared spots where the time cannot be trusted, `SimilarShotReport` model
 - `src/ImageProcessor/Analysis/CroppedCopyFinder.cs` - cropped-copy search across the library and its checks, `CroppedCopyReport` model
 - `src/ImageProcessor/Analysis/CropFeatures.cs` - corner spots with 128-bit fingerprints, found at several sizes of a picture
 - `src/ImageProcessor/Analysis/CropMatcher.cs` - where one picture sits inside another, from their spots, and how well the pixels agree there

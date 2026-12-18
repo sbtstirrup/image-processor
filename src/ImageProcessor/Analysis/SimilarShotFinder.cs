@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using ImageProcessor.Organising;
 using ImageProcessor.Scanning;
 
@@ -7,25 +8,34 @@ namespace ImageProcessor.Analysis;
 /// Photos of the same scene taken moments apart: a burst, or several tries at one
 /// shot. <see cref="Files"/> is ordered sharpest first. These are not copies, so
 /// nothing is removed automatically; the group is there to be reviewed.
+/// <see cref="Span"/> is the time from the first shot to the last, or null for a
+/// group of pictures that record no capture time.
 /// </summary>
-public sealed record SimilarShotGroup(int Id, IReadOnlyList<ImageFile> Files, TimeSpan Span)
+public sealed record SimilarShotGroup(int Id, IReadOnlyList<ImageFile> Files, TimeSpan? Span)
 {
     public ImageFile Sharpest => Files[0];
+
+    public string DescribeSpan() => Span is { } span ? $"taken within {SimilarShotMatch.Duration(span)}" : "with no capture time";
 }
 
 /// <summary>
 /// How one file sits in its group. <see cref="Offset"/> is its capture time relative
-/// to the sharpest shot; <see cref="Distance"/> is its hash distance from it.
+/// to the sharpest shot, null when the pictures record none; <see cref="Distance"/>
+/// is its hash distance from it.
 /// </summary>
-public sealed record SimilarShotMatch(SimilarShotGroup Group, bool IsSharpest, double Sharpness, TimeSpan Offset, int Distance)
+public sealed record SimilarShotMatch(SimilarShotGroup Group, bool IsSharpest, double Sharpness, TimeSpan? Offset, int Distance)
 {
     public string Describe()
     {
         if (IsSharpest) return "Sharpest of similar shots";
-        double seconds = Offset.TotalSeconds;
-        string when = seconds == 0 ? "same moment" : $"{(seconds > 0 ? "+" : "-")}{Math.Abs(seconds):0.#} s";
+        if (Offset is not { } offset) return "Similar shot";
+        string when = offset == TimeSpan.Zero ? "same moment" : $"{(offset > TimeSpan.Zero ? "+" : "-")}{Duration(offset.Duration())}";
         return $"Similar shot ({when})";
     }
+
+    /// <summary>A length of time as "12.5 s" or "4 min 5 s".</summary>
+    public static string Duration(TimeSpan span) =>
+        span.TotalSeconds < 60 ? $"{span.TotalSeconds:0.#} s" : $"{(int)span.TotalMinutes} min {span.Seconds} s";
 }
 
 public sealed record SimilarShotReport(
@@ -86,6 +96,14 @@ public sealed record SimilarShotReport(
 /// whose perceptual hashes are within <see cref="DistanceThreshold"/> bits (upright
 /// only: a burst is never mirrored). Both signals are required: the hash alone would
 /// pair unrelated flat images, and time alone would pair every photo of an outing.
+/// <para>
+/// Time is only evidence when the camera set it. Where more than <see cref="CrowdLimit"/>
+/// pictures claim the same half minute the times were stamped in bulk by a recovery or
+/// export tool, and pictures with no capture time have none to compare. In both cases the
+/// pair must also show the same recognisable spots in the same arrangement (the ones the
+/// cropped-copy check uses, <see cref="CropFeatures"/>), and undated pictures are only
+/// compared with others in their folder.
+/// </para>
 /// Files that are duplicate copies of another are left out, so a group never repeats
 /// what the duplicate check already found.
 /// </summary>
@@ -100,6 +118,21 @@ public sealed class SimilarShotFinder
     /// pairs are mostly different poses or framings of the same outing.
     /// </summary>
     public int DistanceThreshold { get; init; } = 20;
+
+    /// <summary>
+    /// A picture with more than this many others inside <see cref="TimeWindow"/> has a capture
+    /// time that cannot be the camera's. The longest real burst in the test library put 60
+    /// others in the window; a folder of recovered files put over 600.
+    /// </summary>
+    public int CrowdLimit { get; init; } = 100;
+
+    /// <summary>
+    /// Spots two pictures must share, in the same arrangement, where the capture time cannot
+    /// vouch for them. With fewer than this, about one sampled pair in five was a different view.
+    /// </summary>
+    public int MinSpots { get; init; } = 10;
+
+    public CropFeatureStore Store { get; init; } = CropFeatureStore.Shared;
 
     public int MaxDegreeOfParallelism { get; init; } = Environment.ProcessorCount;
 
@@ -161,24 +194,85 @@ public sealed class SimilarShotFinder
         // Phase 2: link pairs close in both time and appearance. Sorting by time keeps the
         // inner loop short: it stops as soon as the gap exceeds the window.
         var order = Enumerable.Range(0, n).Where(i => taken[i] is not null && signatures[i] is not null).OrderBy(i => taken[i]).ToArray();
-        var parent = new int[n];
-        for (int i = 0; i < n; i++) parent[i] = i;
-        var distances = new Dictionary<(int, int), int>();
+        var links = new ConcurrentBag<(int I, int J, int Distance)>();
 
-        for (int a = 0; a < order.Length; a++)
+        // How many other pictures claim to have been taken within the window of each one.
+        var crowded = new bool[n];
+        for (int a = 0, first = 0, last = 0; a < order.Length; a++)
+        {
+            var at = taken[order[a]]!.Value;
+            while (at - taken[order[first]]!.Value > TimeWindow) first++;
+            while (last + 1 < order.Length && taken[order[last + 1]]!.Value - at <= TimeWindow) last++;
+            crowded[order[a]] = last - first > CrowdLimit;
+        }
+
+        // Pictures with no capture time are compared within their folder only.
+        var undatedFolders = Enumerable.Range(0, n).Where(i => taken[i] is null && signatures[i] is not null)
+            .GroupBy(i => Path.GetDirectoryName(candidates[i].Path), StringComparer.OrdinalIgnoreCase)
+            .Select(g => g.ToArray()).Where(g => g.Length > 1).ToList();
+
+        // The spots are only needed where the capture time cannot vouch for a pair.
+        var spots = new CropFeatureSet[n];
+        Array.Fill(spots, CropFeatureSet.Empty);
+        var needSpots = order.Where(i => crowded[i]).Concat(undatedFolders.SelectMany(g => g)).ToArray();
+        Interlocked.Add(ref total, needSpots.Length);
+        Parallel.ForEach(needSpots, options, i =>
+        {
+            try
+            {
+                spots[i] = Store.GetOrCompute(candidates[i], () => CroppedCopyFinder.ComputeFeatures(candidates[i].Path, cancellationToken));
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (Exception)
+            {
+                spots[i] = CropFeatureSet.Empty;
+            }
+            Step();
+        });
+
+        cancellationToken.ThrowIfCancellationRequested();
+
+        Parallel.For(0, order.Length, options, a =>
         {
             int i = order[a];
             for (int b = a + 1; b < order.Length; b++)
             {
                 int j = order[b];
                 if (taken[j]!.Value - taken[i]!.Value > TimeWindow) break;
-                var match = signatures[i]!.CompareUpright(signatures[j]!);
-                if (match.Distance <= DistanceThreshold)
+                int distance = signatures[i]!.CompareUpright(signatures[j]!).Distance;
+                if (distance > DistanceThreshold) continue;
+                if ((crowded[i] || crowded[j]) && SharedSpots(spots[i], spots[j]) < MinSpots) continue;
+                links.Add((i, j, distance));
+            }
+        });
+
+        // Pictures with no capture time: only when hash and spots agree.
+        Parallel.ForEach(undatedFolders, options, folder =>
+        {
+            for (int a = 0; a < folder.Length; a++)
+            {
+                for (int b = a + 1; b < folder.Length; b++)
                 {
-                    Union(parent, i, j);
-                    distances[(Math.Min(i, j), Math.Max(i, j))] = match.Distance;
+                    int i = folder[a], j = folder[b];
+                    int distance = signatures[i]!.CompareUpright(signatures[j]!).Distance;
+                    if (distance <= DistanceThreshold && SharedSpots(spots[i], spots[j]) >= MinSpots)
+                    {
+                        links.Add((i, j, distance));
+                    }
                 }
             }
+        });
+
+        var parent = new int[n];
+        for (int i = 0; i < n; i++) parent[i] = i;
+        var distances = new Dictionary<(int, int), int>();
+        foreach (var (i, j, distance) in links)
+        {
+            Union(parent, i, j);
+            distances[(Math.Min(i, j), Math.Max(i, j))] = distance;
         }
 
         var members = new Dictionary<int, List<int>>();
@@ -216,11 +310,12 @@ public sealed class SimilarShotFinder
         var groups = new List<SimilarShotGroup>();
         var matches = new Dictionary<ImageFile, SimilarShotMatch>();
         int id = 0;
-        foreach (var cluster in clusters.OrderBy(m => m.Min(i => taken[i])))
+        // Dated groups in time order, then the undated ones in file order.
+        foreach (var cluster in clusters.OrderBy(m => m.Min(i => taken[i]) ?? DateTime.MaxValue).ThenBy(m => m.Min()))
         {
             var ranked = cluster.OrderByDescending(i => sharpness[i]).ThenBy(i => taken[i]).ToList();
             int sharpest = ranked[0];
-            var span = cluster.Max(i => taken[i]!.Value) - cluster.Min(i => taken[i]!.Value);
+            TimeSpan? span = cluster.Max(i => taken[i]) - cluster.Min(i => taken[i]);
             var group = new SimilarShotGroup(++id, ranked.Select(i => candidates[i]).ToList(), span);
             groups.Add(group);
             foreach (int i in ranked)
@@ -228,13 +323,17 @@ public sealed class SimilarShotFinder
                 int distance = i == sharpest ? 0
                     : distances.TryGetValue((Math.Min(i, sharpest), Math.Max(i, sharpest)), out var d) ? d
                     : signatures[i]!.CompareUpright(signatures[sharpest]!).Distance;
-                matches[candidates[i]] = new SimilarShotMatch(group, i == sharpest, sharpness[i], taken[i]!.Value - taken[sharpest]!.Value, distance);
+                matches[candidates[i]] = new SimilarShotMatch(group, i == sharpest, sharpness[i], taken[i] - taken[sharpest], distance);
             }
         }
 
         int undated = Enumerable.Range(0, n).Count(i => signatures[i] is not null && taken[i] is null);
         return new SimilarShotReport(groups, matches, n, undated);
     }
+
+    /// <summary>How many spots the two pictures show in the same arrangement.</summary>
+    private static int SharedSpots(CropFeatureSet a, CropFeatureSet b) =>
+        a.Features.Length == 0 || b.Features.Length == 0 ? 0 : CropMatcher.EstimateEitherWay(a.Features, b.Features)?.Inliers ?? 0;
 
     private static int Find(int[] parent, int i)
     {
