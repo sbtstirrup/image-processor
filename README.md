@@ -90,7 +90,8 @@ A Windows Forms (.NET 10, Windows 10 SDK 19041 or later) desktop app for tidying
   27,500 was flagged. Pictures stored in passes (progressive) are not checked.
 - Restore damaged pictures (File > Restore Damaged Pictures, Ctrl+R): works out what is wrong with
   each unreadable picture and what can be got back, and shows that in a dialog with a preview of
-  each restored copy; tick the ones to restore. Real picture data is copied as stored, never
+  each restored copy; tick the ones to restore (Select all and Select none tick or untick
+  the lot, as does Ctrl+A). Real picture data is copied as stored, never
   decoded and compressed again. Only the whole-frame copy fills in what is missing, and only
   from the small preview the camera stored in the same file.
   - A file that stops early, or runs on into blank or foreign data, keeps the rows of the picture
@@ -120,8 +121,7 @@ A Windows Forms (.NET 10, Windows 10 SDK 19041 or later) desktop app for tidying
     cameras, each damaged three ways): of 240 stretches after a gap, 206 went back exactly, 14
     went back up to five rows of blocks out, all with a 160 x 120 preview, which cannot tell
     one row from the next (the choice then says the position is approximate), and 20 were left
-    out. Offered first when it recovers data after a gap or less than half the picture is
-    sound, second otherwise.
+    out. It is the first choice whenever it can be made.
   - A file whose start is blank has lost the tables its data is read with; nothing is offered.
   Every copy is decoded completely before it is written, and is not written if that fails. Copies
   go beside the damaged files as `name_restored.jpg`, `name_rebuilt.jpg` or `name_preview.jpg` and are added to the

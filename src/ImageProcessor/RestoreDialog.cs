@@ -58,7 +58,7 @@ public sealed class RestoreDialog : Form
                    "The damaged file itself is not changed.",
         };
 
-        var bottom = new Panel { Dock = DockStyle.Bottom, Height = 102 };
+        var bottom = new Panel { Dock = DockStyle.Bottom, Height = 134 };
         _detail = new Label
         {
             Location = new Point(10, 8),
@@ -78,11 +78,13 @@ public sealed class RestoreDialog : Form
         {
             Text = "Move each damaged file to the Recycle Bin once its restored copy is written",
             AutoSize = true,
-            Location = new Point(12, 70),
+            Location = new Point(12, 104),
         };
+        var selectAll = new Button { Text = "Select &all", Location = new Point(10, 66), Size = new Size(96, 26) };
+        var selectNone = new Button { Text = "Select &none", Location = new Point(112, 66), Size = new Size(96, 26) };
         _restore = new Button { DialogResult = DialogResult.OK, Size = new Size(170, 26), Anchor = AnchorStyles.Bottom | AnchorStyles.Right };
         var cancel = new Button { Text = "Cancel", DialogResult = DialogResult.Cancel, Size = new Size(80, 26), Anchor = AnchorStyles.Bottom | AnchorStyles.Right };
-        bottom.Controls.AddRange([_detail, methodLabel, _method, _recycle, _restore, cancel]);
+        bottom.Controls.AddRange([_detail, methodLabel, _method, selectAll, selectNone, _recycle, _restore, cancel]);
         _method.Width = bottom.Width - _method.Left - 10;
         _method.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
         cancel.Location = new Point(bottom.Width - 10 - cancel.Width, bottom.Height - 10 - cancel.Height);
@@ -140,6 +142,16 @@ public sealed class RestoreDialog : Form
             }
         };
         _list.ItemChecked += (_, _) => UpdateRestoreButton();
+        selectAll.Click += (_, _) => CheckAll(true);
+        selectNone.Click += (_, _) => CheckAll(false);
+        _list.KeyDown += (_, e) =>
+        {
+            if (e.Control && e.KeyCode == Keys.A)
+            {
+                CheckAll(true);
+                e.Handled = e.SuppressKeyPress = true;
+            }
+        };
         _list.SelectedIndexChanged += (_, _) => ShowSelected();
         _method.SelectedIndexChanged += (_, _) => MethodChosen();
         _restore.Click += (_, _) => Chosen = _list.CheckedItems.Cast<ListViewItem>()
@@ -157,6 +169,20 @@ public sealed class RestoreDialog : Form
             _list.Focus();
         };
 
+        UpdateRestoreButton();
+    }
+
+    /// <summary>Ticks every picture that can be restored, or unticks them all.</summary>
+    private void CheckAll(bool ticked)
+    {
+        _filling = true;
+        _list.BeginUpdate();
+        for (int i = 0; i < _list.Items.Count; i++)
+        {
+            _list.Items[i].Checked = ticked && _findings[(int)_list.Items[i].Tag!].CanRestore;
+        }
+        _list.EndUpdate();
+        _filling = false;
         UpdateRestoreButton();
     }
 

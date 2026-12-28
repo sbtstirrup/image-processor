@@ -204,13 +204,8 @@ public static class DamageAnalyser
                 if (found)
                 {
                     diagnosis += $" More of the picture ({Share(plan.RecoveredUnits, plan.TotalUnits)} of the frame) is in the file after the gap.";
-                    options.Insert(0, option);
                 }
-                else
-                {
-                    // With most of the picture sound, the sound part alone stays the first choice.
-                    options.Insert(main.GoodFraction < PreferPreviewBelow ? 0 : Math.Min(1, options.Count), option);
-                }
+                options.Insert(0, option); // the first choice whenever it can be made
             }
         }
 
