@@ -62,6 +62,8 @@ partial class MainForm
         findBlurryMenuItem = new ToolStripMenuItem();
         findScreenshotsMenuItem = new ToolStripMenuItem();
         findUnreadableMenuItem = new ToolStripMenuItem();
+        findHiddenDamageMenuItem = new ToolStripMenuItem();
+        restoreDamagedMenuItem = new ToolStripMenuItem();
         findLivePhotosMenuItem = new ToolStripMenuItem();
         findDateProblemsMenuItem = new ToolStripMenuItem();
         dateProblemsTabPage = new TabPage();
@@ -103,7 +105,7 @@ partial class MainForm
         //
         // fileMenuItem
         //
-        fileMenuItem.DropDownItems.AddRange(new ToolStripItem[] { openFolderMenuItem, selectAllButBestMenuItem, deleteMenuItem, compareGroupMenuItem, keepThisFileMenuItem, keepOneMenuItem, keepGroupMenuItem, deleteGroupMenuItem, deleteDuplicateCopiesMenuItem, deleteLivePhotoClipsMenuItem, deleteOrphanClipsMenuItem, deleteHeicWithJpegMenuItem, deleteHeicMenuItem, moveSeparator, moveToUploadMenuItem, fileSeparator, exitMenuItem });
+        fileMenuItem.DropDownItems.AddRange(new ToolStripItem[] { openFolderMenuItem, selectAllButBestMenuItem, deleteMenuItem, compareGroupMenuItem, keepThisFileMenuItem, keepOneMenuItem, keepGroupMenuItem, deleteGroupMenuItem, deleteDuplicateCopiesMenuItem, deleteLivePhotoClipsMenuItem, deleteOrphanClipsMenuItem, deleteHeicWithJpegMenuItem, deleteHeicMenuItem, restoreDamagedMenuItem, moveSeparator, moveToUploadMenuItem, fileSeparator, exitMenuItem });
         fileMenuItem.Name = "fileMenuItem";
         fileMenuItem.Text = "&File";
         //
@@ -259,7 +261,7 @@ partial class MainForm
         //
         // analyseMenuItem
         //
-        analyseMenuItem.DropDownItems.AddRange(new ToolStripItem[] { runAllMenuItem, runAllSeparator, findDuplicatesMenuItem, findSimilarShotsMenuItem, findCroppedCopiesMenuItem, findBlurryMenuItem, findScreenshotsMenuItem, findUnreadableMenuItem, findLivePhotosMenuItem, findDateProblemsMenuItem, analyseSeparator, blurThresholdMenuItem, clearCacheMenuItem });
+        analyseMenuItem.DropDownItems.AddRange(new ToolStripItem[] { runAllMenuItem, runAllSeparator, findDuplicatesMenuItem, findSimilarShotsMenuItem, findCroppedCopiesMenuItem, findBlurryMenuItem, findScreenshotsMenuItem, findUnreadableMenuItem, findHiddenDamageMenuItem, findLivePhotosMenuItem, findDateProblemsMenuItem, analyseSeparator, blurThresholdMenuItem, clearCacheMenuItem });
         analyseMenuItem.Name = "analyseMenuItem";
         analyseMenuItem.Text = "&Analyse";
         //
@@ -315,6 +317,20 @@ partial class MainForm
         findUnreadableMenuItem.ShortcutKeys = Keys.Control | Keys.U;
         findUnreadableMenuItem.Text = "Find &Unreadable Images";
         findUnreadableMenuItem.Click += FindUnreadableMenuItem_Click;
+        //
+        // findHiddenDamageMenuItem
+        //
+        findHiddenDamageMenuItem.Name = "findHiddenDamageMenuItem";
+        findHiddenDamageMenuItem.ShortcutKeys = Keys.Control | Keys.Shift | Keys.H;
+        findHiddenDamageMenuItem.Text = "Find &Hidden Damage (Thorough)";
+        findHiddenDamageMenuItem.Click += FindHiddenDamageMenuItem_Click;
+        //
+        // restoreDamagedMenuItem
+        //
+        restoreDamagedMenuItem.Name = "restoreDamagedMenuItem";
+        restoreDamagedMenuItem.ShortcutKeys = Keys.Control | Keys.R;
+        restoreDamagedMenuItem.Text = "Restore Dama&ged Pictures...";
+        restoreDamagedMenuItem.Click += RestoreDamagedMenuItem_Click;
         //
         // findLivePhotosMenuItem
         //
@@ -629,6 +645,8 @@ partial class MainForm
     private ToolStripMenuItem findBlurryMenuItem;
     private ToolStripMenuItem findScreenshotsMenuItem;
     private ToolStripMenuItem findUnreadableMenuItem;
+    private ToolStripMenuItem findHiddenDamageMenuItem;
+    private ToolStripMenuItem restoreDamagedMenuItem;
     private ToolStripMenuItem findLivePhotosMenuItem;
     private ToolStripMenuItem findDateProblemsMenuItem;
     private TabPage dateProblemsTabPage;

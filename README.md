@@ -5,6 +5,11 @@ A Windows Forms (.NET 10, Windows 10 SDK 19041 or later) desktop app for tidying
 ## Current features
 
 - Scan a folder (recursively) for images and videos on a background thread, with progress and cancel
+- Nikon raw files (`.nef`) are scanned and checked like any other picture. For thumbnails and
+  every analysis the app reads the full-size JPEG the camera stores inside the raw file, which
+  takes about 30 ms where developing the raw data takes over a second. The raw data itself is
+  developed for the readability check and for the full-resolution compare view, which need
+  Windows' Raw Image Extension (from the Microsoft Store).
 - Every analysis below runs automatically once the scan finishes, cheapest first (Live Photo clips,
   duplicates, similar shots, cropped copies, blur, screenshots, readability, capture dates), with a
   "Step n of 8" progress line and a one-line
@@ -71,6 +76,57 @@ A Windows Forms (.NET 10, Windows 10 SDK 19041 or later) desktop app for tidying
   middle, decoded directly by a Media Foundation source reader. An image that the duplicate or
   blur check has already decoded completely is not decoded again, so in Run All this step only
   has the videos and the damaged images left to look at.
+- Find hidden damage (Analyse > Find Hidden Damage (Thorough), Ctrl+Shift+H): a decoder asked for
+  a picture whose file runs on into blank space or part of some other file draws that as a grey
+  band or coloured noise and reports success, so the unreadable check passes it. This check reads
+  the data of every JPEG the way the format defines it, without decoding to pixels, and flags
+  the ones that break its rules part-way down: a code that is not in the picture's own tables, a
+  block of more than 64 values, a marker in the middle of a block, a restart marker out of place,
+  or a 512-byte sector of zeros that the picture does not read through to its end. What it finds
+  joins the unreadable files, in the list and in the Unreadable tab. It reads every file whole, so
+  it is not part of Run All: a few minutes for 27,500 pictures (48 GB) the first time, and
+  remembered per file after that. On that library it found 78 damaged pictures, all of them files
+  a recovery tool had brought back, where the unreadable check had found one; none of the other
+  27,500 was flagged. Pictures stored in passes (progressive) are not checked.
+- Restore damaged pictures (File > Restore Damaged Pictures, Ctrl+R): works out what is wrong with
+  each unreadable picture and what can be got back, and shows that in a dialog with a preview of
+  each restored copy; tick the ones to restore. Real picture data is copied as stored, never
+  decoded and compressed again. Only the whole-frame copy fills in what is missing, and only
+  from the small preview the camera stored in the same file.
+  - A file that stops early, or runs on into blank or foreign data, keeps the rows of the picture
+    above the fault, at full size. The picture data is copied, not decoded and compressed again,
+    so nothing is lost in the saving, and the camera's metadata stays with it. Files from a
+    recovery tool go wrong on a disk-cluster boundary and the format's rules break a little
+    after that, so the sound part is taken to end at the 4 KB boundary before the fault.
+  - A picture stored in passes is ended where its data goes wrong, which leaves the whole frame
+    with the detail of the passes that survived.
+  - The preview the camera stored in the metadata (160 x 120 to 640 x 480) sits at the start of
+    the file and is usually intact: a small copy of the whole scene, with the capture date copied
+    in. It is offered first when less than half of the real picture is sound, and as the other
+    choice otherwise.
+  - The whole frame (`name_rebuilt.jpg`): the sound part, then every later stretch of real
+    picture data put back where it belongs, and the rest filled in from the camera's preview,
+    enlarged, so blurred. A blank gap in the middle of a file does not end the picture: the data
+    after it cannot be read from the gap's edge (each code's meaning depends on where the last
+    one ended), but readings begun at different bits fall into step with the real one within a
+    few blocks, and from there it is sound. Where it belongs is known outright when it runs to
+    the picture's end mark; otherwise it is slid over the preview to the place it fits, and
+    left out if no place stands out. Its brightness and colour, stored as differences from
+    blocks that are gone, are set from the preview too; pictures with restart markers store
+    them afresh at each marker and come back exact. A recovered file can also run on into part
+    of another picture from the same camera, which reads just as well: data that looks nothing
+    like the preview where it would go is left out. On 18 recovered files with real gaps this
+    put back 8% to 83% of the frame. Checked against the truth (60 sound photos from five
+    cameras, each damaged three ways): of 240 stretches after a gap, 206 went back exactly, 14
+    went back up to five rows of blocks out, all with a 160 x 120 preview, which cannot tell
+    one row from the next (the choice then says the position is approximate), and 20 were left
+    out. Offered first when it recovers data after a gap or less than half the picture is
+    sound, second otherwise.
+  - A file whose start is blank has lost the tables its data is read with; nothing is offered.
+  Every copy is decoded completely before it is written, and is not written if that fails. Copies
+  go beside the damaged files as `name_restored.jpg`, `name_rebuilt.jpg` or `name_preview.jpg` and are added to the
+  list; the damaged files are left as they were unless you tick the box to move each to the
+  Recycle Bin once its copy is written.
 - Find Live Photo clips (Analyse > Find Live Photo Clips, Ctrl+L): videos of 5 s or less that sit
   next to a still image with the same base name are flagged as that photo's Live Photo clip, tinted
   amber. Pairing also goes by Apple's content identifier, which an iPhone writes into both the
@@ -216,7 +272,8 @@ dotnet run --project src/ImageProcessor -- "C:\Photos"
 - `src/ImageProcessor/MainForm.cs` - main window logic (folder scan, preview)
 - `src/ImageProcessor/MainForm.Designer.cs` - main window layout
 - `src/ImageProcessor/CompareForm.cs` - side-by-side compare view for a group, with zoom and pan shared across the pictures
-- `src/ImageProcessor/Imaging/WicDecoder.cs` - Windows Imaging Component fallback decoder for HEIC/HEIF and TIFF
+- `src/ImageProcessor/Imaging/WicDecoder.cs` - Windows Imaging Component fallback decoder for HEIC/HEIF, TIFF and camera raw
+- `src/ImageProcessor/Imaging/RawPreview.cs` - finds the JPEG stored inside a Nikon raw file
 - `src/ImageProcessor/ThumbnailGallery.cs` - owner-drawn, multi-select thumbnail grid used by the Screenshots and Blurry tabs
 - `src/ImageProcessor/Scanning/FolderScanner.cs` - background recursive file enumeration, reported in batches
 - `src/ImageProcessor/Imaging/ImageDecoder.cs` - SkiaSharp decoding (downscaled, orientation-corrected) and GDI+ conversion
@@ -235,6 +292,10 @@ dotnet run --project src/ImageProcessor -- "C:\Photos"
 - `src/ImageProcessor/Analysis/BlurDetector.cs` - per-file sharpness scores, `BlurReport` model
 - `src/ImageProcessor/Analysis/ScreenshotDetector.cs` - flatness/hard-edge/EXIF/dimension features and the screenshot rule
 - `src/ImageProcessor/Analysis/ReadabilityChecker.cs` - decode probe with failure reasons, `ReadabilityReport` model
+- `src/ImageProcessor/Imaging/JpegInspector.cs` - reads a JPEG's structure and data without decoding it: how many rows are sound, embedded previews, and a copy cut down to the sound rows
+- `src/ImageProcessor/Imaging/JpegInspector.Rebuild.cs` - the whole frame of a damaged JPEG: finds the picture data after a gap, places it, and fills the rest from the preview
+- `src/ImageProcessor/Analysis/DamageAnalyser.cs` - what is wrong with a damaged picture, the ways of restoring it, and the thorough check for hidden damage
+- `src/ImageProcessor/RestoreDialog.cs` - choosing which damaged pictures to restore and how, with a preview of each
 - `src/ImageProcessor/Analysis/DateChecker.cs` - capture-date check: missing, inferred, implausible and misfiled dates, `DateReport` model
 - `src/ImageProcessor/Analysis/LivePhotoDetector.cs` - Live Photo companion clip matching by content identifier, name, duration and Takeout sidecars
 - `src/ImageProcessor/Analysis/LivePhotoIdentifier.cs` - reads the content identifier from a clip's QuickTime metadata and a still's Apple MakerNote

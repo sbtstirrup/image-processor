@@ -33,6 +33,8 @@ public partial class MainForm : Form
     private BlurReport? _blur;
     private ScreenshotReport? _screenshots;
     private ReadabilityReport? _readability;
+    /// <summary>What the thorough check found, kept so that re-running the quick check does not lose it.</summary>
+    private IReadOnlyDictionary<ImageFile, string>? _hiddenDamage;
     private LivePhotoReport? _livePhotos;
     private DateReport? _dates;
     private Font? _bestFont;
@@ -490,6 +492,7 @@ public partial class MainForm : Form
         _blur = null;
         _screenshots = null;
         _readability = null;
+        _hiddenDamage = null;
         _livePhotos = null;
         _dates = null;
         onlyFlaggedCheckBox.Checked = false;
@@ -828,13 +831,157 @@ public partial class MainForm : Form
         (progress, token) => new ReadabilityChecker().AnalyseAsync(_files.ToArray(), progress, token),
         report =>
         {
-            _readability = report;
+            _readability = WithHiddenDamage(report);
             RefreshList();
             statusLabel.Text = report.Problems.Count == 0
                 ? $"All {report.FilesAnalysed:N0} file(s) can be decoded."
                 : $"{report.Problems.Count:N0} of {report.FilesAnalysed:N0} file(s) cannot be shown. See the Issue column for the reason.";
         },
         imagesOnly: false);
+
+    /// <summary>Adds what the thorough check found to a fresh report from the quick one.</summary>
+    private ReadabilityReport WithHiddenDamage(ReadabilityReport report)
+    {
+        if (_hiddenDamage is not { Count: > 0 } hidden)
+        {
+            return report;
+        }
+        var listed = _files.ToHashSet();
+        return report.With(hidden.Where(p => listed.Contains(p.Key)));
+    }
+
+    private async void FindHiddenDamageMenuItem_Click(object? sender, EventArgs e) => await FindHiddenDamageAsync();
+
+    /// <summary>
+    /// The thorough check: reads the data of every JPEG the quick check passed, for damage a
+    /// decoder draws as noise without reporting it. What it finds joins the unreadable files.
+    /// </summary>
+    private Task<bool> FindHiddenDamageAsync()
+    {
+        var known = _readability;
+        var files = _files.Where(f => !f.IsVideo && DamageAnalyser.IsJpegName(f.Path) && known?.IsUnreadable(f) != true).ToArray();
+        if (files.Length == 0)
+        {
+            statusLabel.Text = "No JPEG pictures to check.";
+            return Task.FromResult(true);
+        }
+        return RunAnalysisAsync(
+            "Reading picture data",
+            (progress, token) => DamageAnalyser.FindHiddenAsync(files, progress, token),
+            found =>
+            {
+                var hidden = new Dictionary<ImageFile, string>(_hiddenDamage ?? new Dictionary<ImageFile, string>());
+                foreach (var (file, reason) in found)
+                {
+                    hidden[file] = reason;
+                }
+                _hiddenDamage = hidden;
+                _readability = WithHiddenDamage(_readability ?? new ReadabilityReport(new Dictionary<ImageFile, string>(), files.Length));
+                RefreshList();
+                statusLabel.Text = found.Count == 0
+                    ? $"The data of all {files.Length:N0} JPEG picture(s) is sound."
+                    : $"{found.Count:N0} of {files.Length:N0} JPEG picture(s) have damaged data that a viewer shows as noise or a blank band. They are listed in the Unreadable tab; File > Restore Damaged Pictures saves what is sound.";
+            },
+            imagesOnly: false);
+    }
+
+    /// <summary>
+    /// Works out what is wrong with each damaged picture and what can be got back, shows that
+    /// for the user to choose from, and writes the restored copies beside the damaged files.
+    /// </summary>
+    private async void RestoreDamagedMenuItem_Click(object? sender, EventArgs e)
+    {
+        if (IsBusy || _runningAll || _files.Count == 0)
+        {
+            return;
+        }
+        if (_readability is null && !await FindUnreadableAsync())
+        {
+            return;
+        }
+        if (_readability is not { } readability)
+        {
+            return;
+        }
+
+        var damaged = _files.Where(f => !f.IsVideo && readability.IsUnreadable(f)).ToArray();
+        if (damaged.Length == 0)
+        {
+            statusLabel.Text = "No damaged pictures found. Analyse > Find Hidden Damage reads every JPEG's data for faults a viewer does not report.";
+            return;
+        }
+
+        IReadOnlyList<DamageFinding>? findings = null;
+        await RunAnalysisAsync(
+            "Examining damaged pictures",
+            (progress, token) => DamageAnalyser.AnalyseAsync(damaged, progress, token),
+            result => findings = result,
+            imagesOnly: false);
+        if (findings is null)
+        {
+            return;
+        }
+        int restorable = findings.Count(f => f.CanRestore);
+        statusLabel.Text = $"{restorable:N0} of {findings.Count:N0} damaged picture(s) can be restored.";
+
+        using var dialog = new RestoreDialog(findings);
+        if (dialog.ShowDialog(this) != DialogResult.OK || dialog.Chosen.Count == 0 || IsBusy || _currentFolder is not { } folder)
+        {
+            return;
+        }
+
+        var chosen = dialog.Chosen;
+        bool recycle = dialog.RecycleOriginals;
+        var cts = new CancellationTokenSource();
+        var token = cts.Token;
+        _operationCts = cts;
+        BeginOperation(determinate: true);
+        progressBar.Maximum = chosen.Count;
+        progressBar.Value = 0;
+        _previewCts?.Cancel();
+        ClearPreview();
+
+        int written = 0, recycled = 0, failed = 0;
+        string? firstError = null;
+        foreach (var (finding, option) in chosen)
+        {
+            if (token.IsCancellationRequested)
+            {
+                break;
+            }
+
+            try
+            {
+                string path = await Task.Run(() => DamageAnalyser.Restore(finding, option), CancellationToken.None);
+                var info = new FileInfo(path);
+                _files.Add(new ImageFile(path, Path.GetRelativePath(folder, path), info.Length, info.LastWriteTime));
+                written++;
+
+                if (recycle)
+                {
+                    await Task.Run(() => RecycleFile(finding.File.Path), CancellationToken.None);
+                    _files.Remove(finding.File);
+                    RemoveFromReports(finding.File);
+                    recycled++;
+                }
+            }
+            catch (Exception ex)
+            {
+                failed++;
+                firstError ??= $"{finding.File.RelativePath}: {ex.Message}";
+            }
+
+            progressBar.Value = written + failed;
+            statusLabel.Text = $"Restoring pictures... {written + failed:N0} of {chosen.Count:N0}";
+        }
+
+        EndOperation(cts);
+        RefreshList();
+        statusLabel.Text = $"Restored {written:N0} picture(s); each copy is beside its damaged file."
+            + (recycle ? $" {recycled:N0} damaged file(s) moved to the Recycle Bin." : " The damaged files are still listed as unreadable.")
+            + (failed > 0 ? $" {failed:N0} failed (first: {firstError})." : "")
+            + (token.IsCancellationRequested ? " Cancelled before finishing." : "");
+    }
 
     private Task<bool> FindLivePhotosAsync(string prefix = "") => RunAnalysisAsync(
         prefix + "Finding Live Photo clips",
@@ -1855,6 +2002,8 @@ public partial class MainForm : Form
         findBlurryMenuItem.Enabled = canAnalyse;
         findScreenshotsMenuItem.Enabled = canAnalyse;
         findUnreadableMenuItem.Enabled = canAnalyse;
+        findHiddenDamageMenuItem.Enabled = canAnalyse;
+        restoreDamagedMenuItem.Enabled = canAnalyse && (_readability?.Problems.Keys.Any(f => !f.IsVideo) ?? true);
         findLivePhotosMenuItem.Enabled = !busy && _files.Any(f => f.IsVideo);
         findDateProblemsMenuItem.Enabled = canAnalyse;
         deleteLivePhotoClipsMenuItem.Enabled = !busy && _livePhotos?.ClipsWithPhoto.Any() == true;

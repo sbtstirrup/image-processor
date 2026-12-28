@@ -21,6 +21,17 @@ public sealed record ReadabilityReport(IReadOnlyDictionary<ImageFile, string> Pr
         problems.Remove(file);
         return new ReadabilityReport(problems, Math.Max(0, FilesAnalysed - 1));
     }
+
+    /// <summary>Returns the report with more problems added; a file already listed keeps its reason.</summary>
+    public ReadabilityReport With(IEnumerable<KeyValuePair<ImageFile, string>> more)
+    {
+        var problems = new Dictionary<ImageFile, string>(Problems);
+        foreach (var (file, reason) in more)
+        {
+            problems.TryAdd(file, reason);
+        }
+        return this with { Problems = problems };
+    }
 }
 
 /// <summary>

@@ -28,13 +28,49 @@ public static class ImageDecoder
         using var codec = SKCodec.Create(stream);
         if (codec is null)
         {
-            // Not a format SkiaSharp reads (HEIC, TIFF): Windows may have a codec for it.
             stream.Dispose();
+
+            // A camera raw file: for anything smaller than full size, the JPEG the camera
+            // stored inside it is the same shot and far quicker than developing the raw data.
+            // It does not prove the raw data is all there, so "complete" stays false.
+            if (maxDimension > 0 && RawPreview.Read(path) is { } preview)
+            {
+                using var data = SKData.CreateCopy(preview.Jpeg);
+                using var previewCodec = SKCodec.Create(data);
+                if (previewCodec is not null && Math.Max(previewCodec.Info.Width, previewCodec.Info.Height) >= maxDimension)
+                {
+                    var origin = previewCodec.EncodedOrigin == SKEncodedOrigin.TopLeft ? preview.Origin : previewCodec.EncodedOrigin;
+                    if (DecodeWith(previewCodec, maxDimension, origin, out _, cancellationToken) is { } fromPreview)
+                    {
+                        return fromPreview;
+                    }
+                }
+            }
+
+            // Not a format SkiaSharp reads (HEIC, TIFF, raw): Windows may have a codec for it.
             var viaWindows = WicDecoder.Decode(path, maxDimension, cancellationToken);
             complete = viaWindows is not null;
             return viaWindows;
         }
 
+        return DecodeWith(codec, maxDimension, codec.EncodedOrigin, out complete, cancellationToken);
+    }
+
+    /// <summary>
+    /// As <see cref="Decode(string, int, out bool, CancellationToken)"/>, for an image held in
+    /// memory in a format SkiaSharp reads.
+    /// </summary>
+    public static SKBitmap? Decode(byte[] encoded, int maxDimension, out bool complete, CancellationToken cancellationToken = default)
+    {
+        complete = false;
+        using var data = SKData.CreateCopy(encoded);
+        using var codec = SKCodec.Create(data);
+        return codec is null ? null : DecodeWith(codec, maxDimension, codec.EncodedOrigin, out complete, cancellationToken);
+    }
+
+    private static SKBitmap? DecodeWith(SKCodec codec, int maxDimension, SKEncodedOrigin origin, out bool complete, CancellationToken cancellationToken)
+    {
+        complete = false;
         cancellationToken.ThrowIfCancellationRequested();
 
         var info = codec.Info;
@@ -87,7 +123,7 @@ public static class ImageDecoder
             cancellationToken.ThrowIfCancellationRequested();
         }
 
-        return ApplyOrientation(bitmap, codec.EncodedOrigin);
+        return ApplyOrientation(bitmap, origin);
     }
 
     /// <summary>
