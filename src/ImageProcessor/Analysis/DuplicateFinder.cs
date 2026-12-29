@@ -12,11 +12,25 @@ public enum DuplicateKind
     Similar,
 }
 
+/// <summary>Why the second file of a two-file group can go without anybody looking.</summary>
+public enum PairKind
+{
+    /// <summary>Not such a pair: more than two files, or the two need a look.</summary>
+    None,
+    /// <summary>The second is a copy of a picture that was rebuilt or cut short after damage, and the first is that picture undamaged.</summary>
+    Repaired,
+    /// <summary>Nothing tells the two apart by eye, and the first is at least as large and as well described.</summary>
+    LooksSame,
+    /// <summary>The same bytes, or the same pixels.</summary>
+    Identical,
+}
+
 /// <summary>
 /// A set of two or more files that duplicate each other. <see cref="Files"/> is
 /// ordered best quality first, so <see cref="Best"/> is the one worth keeping.
+/// <see cref="Pair"/> says whether this is a pair whose lesser file is safe to remove unseen.
 /// </summary>
-public sealed record DuplicateGroup(int Id, DuplicateKind Kind, IReadOnlyList<ImageFile> Files)
+public sealed record DuplicateGroup(int Id, DuplicateKind Kind, IReadOnlyList<ImageFile> Files, PairKind Pair = PairKind.None)
 {
     public ImageFile Best => Files[0];
 }
@@ -26,14 +40,23 @@ public sealed record DuplicateGroup(int Id, DuplicateKind Kind, IReadOnlyList<Im
 /// one other member is byte-identical to it. <see cref="Quality"/> is null when
 /// the file could not be decoded. <see cref="Match"/> is how this file compares
 /// with the group's best copy (null for the best copy itself); for a video it is the worst
+/// of its compared frames. <see cref="Sameness"/> is what a closer look at the two pictures
+/// found: the hashes also pass two frames of a burst, which that look tells apart.
 /// </summary>
-public sealed record DuplicateMatch(DuplicateGroup Group, bool IsExact, bool IsBest, ImageQuality? Quality, string? ContentHash, SignatureMatch? Match)
+public sealed record DuplicateMatch(DuplicateGroup Group, bool IsExact, bool IsBest, ImageQuality? Quality, string? ContentHash, SignatureMatch? Match,
+    Sameness Sameness = Sameness.Differs)
 {
     /// <summary>Issue text for the list: "Exact duplicate", "Similar (mirrored)" and so on.</summary>
     public string Describe()
     {
         if (IsBest) return "Best quality - keep";
         if (IsExact) return "Exact duplicate";
+        switch (Sameness)
+        {
+            case Sameness.Identical: return "Same picture, pixel for pixel";
+            case Sameness.LooksSame: return "Looks the same";
+            case Sameness.SameData: return "Same camera file, damaged or repaired";
+        }
         var transform = Match?.DescribeTransform();
         return string.IsNullOrEmpty(transform) ? "Similar" : $"Similar ({transform})";
     }
@@ -84,7 +107,15 @@ public sealed record DuplicateReport(
 
             var hashes = remaining.Select(f => matches[f].ContentHash).ToList();
             bool allExact = hashes.All(h => h is not null && h == hashes[0]);
-            var newGroup = new DuplicateGroup(group.Id, allExact ? DuplicateKind.Exact : DuplicateKind.Similar, remaining);
+            // What was found by looking held against the best copy. If that is the one that
+            // went, the rest were never compared with each other: only equal bytes still count.
+            bool bestGone = group.Best == file;
+            Sameness Seen(ImageFile f) => !bestGone ? matches[f].Sameness
+                : matches[f].ContentHash is { } hash && hash == matches[remaining[0]].ContentHash ? Sameness.Identical : Sameness.Differs;
+            // Whether the first of the two is undamaged is not looked into again here, so a
+            // group cut down to a pair is never called a repaired one.
+            var pair = DuplicateFinder.JudgePair(remaining, f => (matches[f].ContentHash, matches[f].Quality, Seen(f)), sound: null);
+            var newGroup = new DuplicateGroup(group.Id, allExact ? DuplicateKind.Exact : DuplicateKind.Similar, remaining, pair);
             groups.Add(newGroup);
 
             var best = remaining[0];
@@ -95,7 +126,7 @@ public sealed record DuplicateReport(
                 string? hash = matches[f].ContentHash;
                 bool hasTwin = hash is not null && remaining.Any(o => o != f && matches[o].ContentHash == hash);
                 SignatureMatch? match = i > 0 && bestSignature is not null && Signatures.TryGetValue(f, out var s) ? bestSignature.CompareTo(s) : null;
-                matches[f] = matches[f] with { Group = newGroup, IsExact = hasTwin, IsBest = i == 0, Match = match };
+                matches[f] = matches[f] with { Group = newGroup, IsExact = hasTwin, IsBest = i == 0, Match = match, Sameness = Seen(f) };
             }
         }
 
@@ -112,7 +143,8 @@ public readonly record struct AnalysisProgress(int Completed, int Total);
 /// a few frames (see <see cref="VideoSignature"/>). Near-duplicate images are detected by perceptual hash: both the
 /// dHash and pHash in an <see cref="ImageSignature"/> must agree, under any rotation
 /// or mirroring, and the two files must not carry different capture times (two shots
-/// of a still scene taken seconds apart hash alike but are not copies). Each group is then ranked by <see cref="ImageQuality"/> to pick the best copy.
+/// of a still scene taken seconds apart hash alike but are not copies). Each group is then ranked by <see cref="ImageQuality"/> to pick the best copy,
+/// and every other image in it is compared with that copy more closely (see <see cref="CopyComparer"/>), which settles which pairs are safe to thin out unseen.
 /// </summary>
 public sealed class DuplicateFinder
 {
@@ -232,17 +264,24 @@ public sealed class DuplicateFinder
             }
         }
 
-        for (int i = 0; i < n; i++)
+        // Every image against every other: the slow part on a large library, so it is shared
+        // out over the processors. Which pairs match does not depend on the order they are
+        // found in, and they are joined afterwards on this thread.
+        var alike = new System.Collections.Concurrent.ConcurrentBag<(int First, int Second)>();
+        Parallel.For(0, n, options, i =>
         {
-            if (signatures[i] is not { } si) continue;
-            if ((i & 1023) == 0) cancellationToken.ThrowIfCancellationRequested();
+            if (signatures[i] is not { } si) return;
             for (int j = i + 1; j < n; j++)
             {
                 if (signatures[j] is { } sj && SameMoment(taken[i], taken[j]) && IsSimilar(si, sj))
                 {
-                    Union(parent, i, j);
+                    alike.Add((i, j));
                 }
             }
+        });
+        foreach (var (first, second) in alike)
+        {
+            Union(parent, first, second);
         }
 
         // Videos: the same length and the same picture at each sampled moment. Two Live Photo
@@ -312,23 +351,78 @@ public sealed class DuplicateFinder
 
         cancellationToken.ThrowIfCancellationRequested();
 
-        // Phase 5: build groups, best file first.
-        var groups = new List<DuplicateGroup>();
-        var matches = new Dictionary<ImageFile, DuplicateMatch>();
+        // Phase 5: order each group, best file first.
         var ordered = clusters
             .Select(m => m
                 .OrderByDescending(i => quality[i] is not null)
                 .ThenByDescending(i => quality[i])
                 .ThenBy(i => files[i].Path, StringComparer.OrdinalIgnoreCase)
                 .ToList())
-            .OrderBy(m => m.Min(i => files[i].Path), StringComparer.OrdinalIgnoreCase);
+            .OrderBy(m => m.Min(i => files[i].Path), StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        // Phase 6: look closer at each image against the best of its group. The hashes are
+        // coarse enough to pass two frames of a burst taken in the same second; this is not.
+        var sameness = new Sameness[n];
+        var pairs = new PairKind[ordered.Count];
+        bool SameBytes(int i, int j) => content[i] is not null && content[i] == content[j];
+        Interlocked.Add(ref total, ordered.Sum(m => m.Skip(1).Count(i => !files[i].IsVideo && !SameBytes(i, m[0]))));
+        Parallel.For(0, ordered.Count, options, g =>
+        {
+            var m = ordered[g];
+            int best = m[0];
+            PictureLook? bestLook = null;
+            bool bestRead = false;
+            foreach (int i in m.Skip(1))
+            {
+                if (SameBytes(i, best))
+                {
+                    sameness[i] = Sameness.Identical;
+                    continue;
+                }
+                if (files[i].IsVideo)
+                {
+                    continue;
+                }
+                try
+                {
+                    if (!files[best].IsVideo)
+                    {
+                        if (!bestRead)
+                        {
+                            bestLook = PictureLook.Read(files[best].Path, cancellationToken);
+                            bestRead = true;
+                        }
+                        sameness[i] = CopyComparer.Compare(files[best].Path, bestLook, files[i].Path, PictureLook.Read(files[i].Path, cancellationToken));
+                    }
+                }
+                catch (OperationCanceledException)
+                {
+                    throw;
+                }
+                catch (Exception)
+                {
+                    sameness[i] = Sameness.Differs;
+                }
+                Step();
+            }
+
+            pairs[g] = JudgePair(m.Select(i => files[i]).ToList(), f => { int i = m[f == files[m[0]] ? 0 : 1]; return (content[i], quality[i], sameness[i]); }, IsSound);
+        });
+
+        cancellationToken.ThrowIfCancellationRequested();
+
+        // Phase 7: build the groups.
+        var groups = new List<DuplicateGroup>();
+        var matches = new Dictionary<ImageFile, DuplicateMatch>();
 
         int id = 0;
         foreach (var m in ordered)
         {
+            var pair = pairs[id];
             id++;
             bool allExact = m.All(i => content[i] is not null && content[i] == content[m[0]]);
-            var group = new DuplicateGroup(id, allExact ? DuplicateKind.Exact : DuplicateKind.Similar, m.Select(i => files[i]).ToList());
+            var group = new DuplicateGroup(id, allExact ? DuplicateKind.Exact : DuplicateKind.Similar, m.Select(i => files[i]).ToList(), pair);
             groups.Add(group);
 
             var bestSignature = signatures[m[0]];
@@ -340,7 +434,7 @@ public sealed class DuplicateFinder
                     : bestSignature is not null && signatures[i] is { } s ? Compare(bestSignature, s)
                     : bestVideo is not null && videoSignatures[i] is { } vs ? CompareVideos(bestVideo, vs)
                     : null;
-                matches[files[i]] = new DuplicateMatch(group, hasTwin, IsBest: i == m[0], quality[i], content[i], match);
+                matches[files[i]] = new DuplicateMatch(group, hasTwin, IsBest: i == m[0], quality[i], content[i], match, i == m[0] ? Sameness.Identical : sameness[i]);
             }
         }
 
@@ -354,6 +448,57 @@ public sealed class DuplicateFinder
 
         int undecodable = Enumerable.Range(0, n).Count(i => !files[i].IsVideo && signatures[i] is null);
         return new DuplicateReport(groups, matches, signatureMap, timeMap, n, undecodable);
+    }
+
+    /// <summary>
+    /// Whether a group is a pair whose second file can go unseen, and why. Files of the same
+    /// bytes or pixels always are. A file that only looks the same must not be the larger of
+    /// the two, nor the only one carrying the camera's metadata. A file that shares the
+    /// other's picture data but shows something else must be named as a repair
+    /// (<see cref="ImageQuality.IsRepairName"/>) while the other is not and passes
+    /// <paramref name="sound"/>, the thorough damage check: then the other is the picture
+    /// the repair approximates.
+    /// </summary>
+    internal static PairKind JudgePair(IReadOnlyList<ImageFile> files, Func<ImageFile, (string? Hash, ImageQuality? Quality, Sameness Sameness)> facts, Func<ImageFile, bool>? sound)
+    {
+        if (files.Count != 2)
+        {
+            return PairKind.None;
+        }
+        var best = facts(files[0]);
+        var other = facts(files[1]);
+        if (best.Hash is not null && best.Hash == other.Hash)
+        {
+            return PairKind.Identical;
+        }
+        switch (other.Sameness)
+        {
+            case Sameness.Identical:
+                return PairKind.Identical;
+            case Sameness.LooksSame:
+                return best.Quality is { } kept && other.Quality is { } lesser
+                    && kept.PixelCount >= lesser.PixelCount && (kept.HasCameraExif || !lesser.HasCameraExif)
+                    ? PairKind.LooksSame : PairKind.None;
+            case Sameness.SameData:
+                return sound is not null && ImageQuality.IsRepairName(files[1].Path) && !ImageQuality.IsRepairName(files[0].Path)
+                    && best.Quality is { } whole && other.Quality is { } repair && whole.PixelCount >= repair.PixelCount && sound(files[0])
+                    ? PairKind.Repaired : PairKind.None;
+            default:
+                return PairKind.None;
+        }
+    }
+
+    /// <summary>True when the thorough damage check finds nothing wrong with a JPEG.</summary>
+    private static bool IsSound(ImageFile file)
+    {
+        try
+        {
+            return DamageAnalyser.IsJpegName(file.Path) && DamageAnalyser.Probe(file.Path) is null;
+        }
+        catch (Exception)
+        {
+            return false;
+        }
     }
 
     private SignatureMatch? CompareVideos(VideoSignature a, VideoSignature b)

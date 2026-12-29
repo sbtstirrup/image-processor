@@ -1,5 +1,6 @@
 using ImageProcessor.Imaging;
 using ImageProcessor.Scanning;
+using SkiaSharp;
 
 namespace ImageProcessor.Analysis;
 
@@ -106,6 +107,10 @@ public static class DamageAnalyser
 
         var main = JpegInspector.Inspect(data);
         var embedded = JpegInspector.FindEmbedded(data, main);
+        if (main is not null)
+        {
+            main = JpegInspector.MatchPreview(data, main, Guide(main, embedded)); // part of another picture reads as sound
+        }
         var options = new List<RestoreOption>();
         string diagnosis;
 
@@ -139,6 +144,7 @@ public static class DamageAnalyser
             {
                 JpegInspector.StopsEarly => "The file stops early",
                 JpegInspector.BlankPart => $"The file is blank from {Share(main.ProblemOffset, data.Length)} of the way through",
+                JpegInspector.OtherPicture => $"From {Share(main.ProblemOffset, data.Length)} of the way through, the file holds part of another picture",
                 _ => $"The data stops being this picture's {Share(main.ProblemOffset, data.Length)} of the way through the file",
             };
             if (main.GoodRows > 0)
@@ -182,7 +188,7 @@ public static class DamageAnalyser
         // data found after a gap, or at least the preview to fill the rest from.
         if (main is { Walked: true, Complete: false })
         {
-            var guide = embedded.FirstOrDefault(p => p.Complete && p.Ended && p.Pixels < main.Pixels && Math.Min(p.Width, p.Height) >= MinGuideSide);
+            var guide = Guide(main, embedded);
             JpegRebuildPlan? plan = null;
             try
             {
@@ -212,6 +218,10 @@ public static class DamageAnalyser
         return new DamageFinding(file, diagnosis, options);
     }
 
+    /// <summary>The camera's preview of <paramref name="main"/>, to place recovered data by and to fill in from.</summary>
+    private static JpegPicture? Guide(JpegPicture main, IReadOnlyList<JpegPicture> embedded) =>
+        embedded.FirstOrDefault(p => p.Complete && p.Ended && p.Pixels < main.Pixels && Math.Min(p.Width, p.Height) >= MinGuideSide);
+
     /// <summary>
     /// For the thorough check: null when the JPEG at <paramref name="path"/> reads soundly to
     /// its last row (or is not something this can judge), otherwise what is wrong. A decoder
@@ -224,13 +234,19 @@ public static class DamageAnalyser
         {
             return null;
         }
-        var picture = JpegInspector.Inspect(File.ReadAllBytes(path));
+        byte[] data = File.ReadAllBytes(path);
+        var picture = JpegInspector.Inspect(data);
+        if (picture is { Walked: true, Complete: true })
+        {
+            picture = JpegInspector.MatchPreview(data, picture, Guide(picture, JpegInspector.FindEmbedded(data, picture)));
+        }
         if (picture is null || picture.Complete || !picture.Walked)
         {
             return null;
         }
         return picture.Problem switch
         {
+            JpegInspector.OtherPicture => "Damaged: part of the file is another picture's data, and shows as a band of the wrong picture",
             JpegInspector.StopsEarly => "Truncated: only part of the image can be shown",
             JpegInspector.BlankPart => "Damaged: part of the file is blank, and the picture below that point is lost",
             _ => "Damaged: part of the file is not this picture's data, and shows as noise",
@@ -270,6 +286,56 @@ public static class DamageAnalyser
             }
             return found;
         }, cancellationToken);
+
+    /// <summary>
+    /// Tints the parts of a rebuilt picture that did not simply carry on from the start of the
+    /// file: orange where it was filled in from the preview, blue where real picture data was
+    /// put back from after a gap. For a decoded copy of any size that is still the way up it
+    /// is stored (see <see cref="ImageDecoder.Decode(byte[], int, out bool, CancellationToken, Action{SKBitmap}?)"/>).
+    /// </summary>
+    public static void Tint(SKBitmap bitmap, JpegRebuildPlan plan)
+    {
+        if (plan.UnitsAcross <= 0 || plan.Picture.Width <= 0 || plan.Picture.Height <= 0)
+        {
+            return;
+        }
+        using var canvas = new SKCanvas(bitmap);
+        using var filled = new SKPaint { Color = new SKColor(255, 140, 0, 90) };
+        using var recovered = new SKPaint { Color = new SKColor(0, 140, 255, 60) };
+        float sx = (float)bitmap.Width / plan.Picture.Width, sy = (float)bitmap.Height / plan.Picture.Height;
+        float w = plan.UnitWidth * sx, h = plan.UnitHeight * sy;
+        int across = plan.UnitsAcross;
+
+        void Paint(int from, int to, SKPaint paint)
+        {
+            // A stretch of units, row by row: part of a row, whole rows, part of a row.
+            for (int unit = from; unit < to;)
+            {
+                int row = unit / across, column = unit % across;
+                if (column == 0 && to - unit >= across)
+                {
+                    int rows = (to - unit) / across;
+                    canvas.DrawRect(0, row * h, across * w, rows * h, paint);
+                    unit += rows * across;
+                }
+                else
+                {
+                    int end = Math.Min(to, (row + 1) * across);
+                    canvas.DrawRect(column * w, row * h, (end - unit) * w, h, paint);
+                    unit = end;
+                }
+            }
+        }
+
+        int at = 0;
+        foreach (var part in plan.Parts)
+        {
+            Paint(at, part.FirstUnit, filled);
+            if (part.Recovered) Paint(part.FirstUnit, part.FirstUnit + part.Count, recovered);
+            at = part.FirstUnit + part.Count;
+        }
+        Paint(at, plan.TotalUnits, filled);
+    }
 
     /// <summary>
     /// The bytes of the restored picture, or null if they cannot be made or do not open as a

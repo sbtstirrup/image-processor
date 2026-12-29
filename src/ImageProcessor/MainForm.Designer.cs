@@ -25,6 +25,7 @@ partial class MainForm
         similarShotsTabPage = new TabPage();
         croppedTabPage = new TabPage();
         duplicatesTabPage = new TabPage();
+        pairsTabPage = new TabPage();
         livePhotosTabPage = new TabPage();
         orphanClipsTabPage = new TabPage();
         unreadableTabPage = new TabPage();
@@ -44,6 +45,7 @@ partial class MainForm
         deleteLivePhotoClipsMenuItem = new ToolStripMenuItem();
         deleteOrphanClipsMenuItem = new ToolStripMenuItem();
         deleteDuplicateCopiesMenuItem = new ToolStripMenuItem();
+        deletePairCopiesMenuItem = new ToolStripMenuItem();
         deleteHeicMenuItem = new ToolStripMenuItem();
         deleteHeicWithJpegMenuItem = new ToolStripMenuItem();
         moveSeparator = new ToolStripSeparator();
@@ -105,7 +107,7 @@ partial class MainForm
         //
         // fileMenuItem
         //
-        fileMenuItem.DropDownItems.AddRange(new ToolStripItem[] { openFolderMenuItem, selectAllButBestMenuItem, deleteMenuItem, compareGroupMenuItem, keepThisFileMenuItem, keepOneMenuItem, keepGroupMenuItem, deleteGroupMenuItem, deleteDuplicateCopiesMenuItem, deleteLivePhotoClipsMenuItem, deleteOrphanClipsMenuItem, deleteHeicWithJpegMenuItem, deleteHeicMenuItem, restoreDamagedMenuItem, moveSeparator, moveToUploadMenuItem, fileSeparator, exitMenuItem });
+        fileMenuItem.DropDownItems.AddRange(new ToolStripItem[] { openFolderMenuItem, selectAllButBestMenuItem, deleteMenuItem, compareGroupMenuItem, keepThisFileMenuItem, keepOneMenuItem, keepGroupMenuItem, deleteGroupMenuItem, deleteDuplicateCopiesMenuItem, deletePairCopiesMenuItem, deleteLivePhotoClipsMenuItem, deleteOrphanClipsMenuItem, deleteHeicWithJpegMenuItem, deleteHeicMenuItem, restoreDamagedMenuItem, moveSeparator, moveToUploadMenuItem, fileSeparator, exitMenuItem });
         fileMenuItem.Name = "fileMenuItem";
         fileMenuItem.Text = "&File";
         //
@@ -196,6 +198,12 @@ partial class MainForm
         deleteDuplicateCopiesMenuItem.Name = "deleteDuplicateCopiesMenuItem";
         deleteDuplicateCopiesMenuItem.Text = "Move &Duplicate Copies to Recycle Bin...";
         deleteDuplicateCopiesMenuItem.Click += DeleteDuplicateCopiesMenuItem_Click;
+        //
+        // deletePairCopiesMenuItem
+        //
+        deletePairCopiesMenuItem.Name = "deletePairCopiesMenuItem";
+        deletePairCopiesMenuItem.Text = "Move Lesser Copy of Each Matching Pa&ir to Recycle Bin...";
+        deletePairCopiesMenuItem.Click += DeletePairCopiesMenuItem_Click;
         //
         // deleteHeicMenuItem
         //
@@ -471,6 +479,7 @@ partial class MainForm
         viewTabControl.Controls.Add(screenshotsTabPage);
         viewTabControl.Controls.Add(blurryTabPage);
         viewTabControl.Controls.Add(duplicatesTabPage);
+        viewTabControl.Controls.Add(pairsTabPage);
         viewTabControl.Controls.Add(similarShotsTabPage);
         viewTabControl.Controls.Add(croppedTabPage);
         viewTabControl.Controls.Add(livePhotosTabPage);
@@ -531,6 +540,12 @@ partial class MainForm
         duplicatesTabPage.Name = "duplicatesTabPage";
         duplicatesTabPage.Text = "Duplicates";
         duplicatesTabPage.UseVisualStyleBackColor = true;
+        //
+        // pairsTabPage
+        //
+        pairsTabPage.Name = "pairsTabPage";
+        pairsTabPage.Text = "Matching Pairs";
+        pairsTabPage.UseVisualStyleBackColor = true;
         //
         // croppedTabPage
         //
@@ -608,6 +623,7 @@ partial class MainForm
     private TabPage similarShotsTabPage;
     private TabPage croppedTabPage;
     private TabPage duplicatesTabPage;
+    private TabPage pairsTabPage;
     private TabPage livePhotosTabPage;
     private TabPage orphanClipsTabPage;
     private TabPage unreadableTabPage;
@@ -627,6 +643,7 @@ partial class MainForm
     private ToolStripMenuItem deleteLivePhotoClipsMenuItem;
     private ToolStripMenuItem deleteOrphanClipsMenuItem;
     private ToolStripMenuItem deleteDuplicateCopiesMenuItem;
+    private ToolStripMenuItem deletePairCopiesMenuItem;
     private ToolStripMenuItem deleteHeicMenuItem;
     private ToolStripMenuItem deleteHeicWithJpegMenuItem;
     private ToolStripSeparator moveSeparator;

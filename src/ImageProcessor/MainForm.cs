@@ -157,7 +157,21 @@ public partial class MainForm : Form
             {
                 var g = _duplicates!.Matches[file].Group;
                 string kind = g.Kind == DuplicateKind.Exact ? "exact copies" : g.Files.All(f => f.IsVideo) ? "similar videos" : "similar images";
-                return ($"{g.Id}", $"Duplicate group {g.Id}: {g.Files.Count} {kind}");
+                return ($"{g.Id}", $"Duplicate group {g.Id}: {g.Files.Count} {kind}{(g.Pair != PairKind.None ? " (matching pair)" : "")}");
+            },
+            highlight: file => _duplicates?.Matches.TryGetValue(file, out var match) == true && match.IsBest);
+
+        // The duplicate pairs that need no judging: the lesser file of each, second and not
+        // marked, can go unseen. Those worth a glance come first, the exact copies last.
+        AddGalleryTab(pairsTabPage, "Matching Pairs", "matching-pair file", new Size(400, 400),
+            () => _duplicates?.Groups.Where(g => g.Pair != PairKind.None).OrderBy(g => g.Pair).SelectMany(g => g.Files).ToList(),
+            file => _duplicates?.Matches.TryGetValue(file, out var match) == true
+                ? $"{(match.IsBest ? "Keep" : "Lesser")}: {file.RelativePath}{(match.Quality is { } q ? $"  ({q.Width}x{q.Height}, {FormatSize(file.Length)})" : "")}"
+                : file.RelativePath,
+            group: file =>
+            {
+                var g = _duplicates!.Matches[file].Group;
+                return ($"{g.Id}", $"Pair {g.Id}: {DescribePair(g)}");
             },
             highlight: file => _duplicates?.Matches.TryGetValue(file, out var match) == true && match.IsBest);
 
@@ -941,46 +955,36 @@ public partial class MainForm : Form
         _previewCts?.Cancel();
         ClearPreview();
 
-        int written = 0, recycled = 0, failed = 0;
-        string? firstError = null;
-        foreach (var (finding, option) in chosen)
+        // Each picture is shown as it is done: the damaged file beside its restored copy.
+        int recycled = 0;
+        using var live = new RestoreProgressDialog(chosen, async (finding, option) =>
         {
-            if (token.IsCancellationRequested)
-            {
-                break;
-            }
+            string path = await Task.Run(() => DamageAnalyser.Restore(finding, option), CancellationToken.None);
+            var info = new FileInfo(path);
+            _files.Add(new ImageFile(path, Path.GetRelativePath(folder, path), info.Length, info.LastWriteTime));
+            progressBar.Value = Math.Min(progressBar.Maximum, progressBar.Value + 1);
+            statusLabel.Text = $"Restoring pictures... {progressBar.Value:N0} of {chosen.Count:N0}";
 
-            try
+            if (recycle)
             {
-                string path = await Task.Run(() => DamageAnalyser.Restore(finding, option), CancellationToken.None);
-                var info = new FileInfo(path);
-                _files.Add(new ImageFile(path, Path.GetRelativePath(folder, path), info.Length, info.LastWriteTime));
-                written++;
-
-                if (recycle)
-                {
-                    await Task.Run(() => RecycleFile(finding.File.Path), CancellationToken.None);
-                    _files.Remove(finding.File);
-                    RemoveFromReports(finding.File);
-                    recycled++;
-                }
+                await Task.Run(() => RecycleFile(finding.File.Path), CancellationToken.None);
+                _files.Remove(finding.File);
+                RemoveFromReports(finding.File);
+                recycled++;
             }
-            catch (Exception ex)
-            {
-                failed++;
-                firstError ??= $"{finding.File.RelativePath}: {ex.Message}";
-            }
-
-            progressBar.Value = written + failed;
-            statusLabel.Text = $"Restoring pictures... {written + failed:N0} of {chosen.Count:N0}";
-        }
+            return path;
+        });
+        live.ShowDialog(this);
+        int written = live.Written, failed = live.Failed;
+        string? firstError = live.FirstError;
+        bool stopped = live.Stopped || token.IsCancellationRequested;
 
         EndOperation(cts);
         RefreshList();
         statusLabel.Text = $"Restored {written:N0} picture(s); each copy is beside its damaged file."
             + (recycle ? $" {recycled:N0} damaged file(s) moved to the Recycle Bin." : " The damaged files are still listed as unreadable.")
             + (failed > 0 ? $" {failed:N0} failed (first: {firstError})." : "")
-            + (token.IsCancellationRequested ? " Cancelled before finishing." : "");
+            + (stopped ? " Stopped before finishing." : "");
     }
 
     private Task<bool> FindLivePhotosAsync(string prefix = "") => RunAnalysisAsync(
@@ -1073,8 +1077,45 @@ public partial class MainForm : Form
     private async void DeleteDuplicateCopiesMenuItem_Click(object? sender, EventArgs e)
     {
         var copies = _duplicates?.Matches.Where(kv => !kv.Value.IsBest).Select(kv => kv.Key).ToList() ?? [];
+        int unsure = _duplicates?.Matches.Values.Count(m => !m.IsBest && !m.IsExact && m.Sameness == Sameness.Differs) ?? 0;
         await RemoveFilesAsync(copies, "duplicate copies",
-            "The best copy of every group (highlighted in green) is kept. Every other member of every group is moved.");
+            "The best copy of every group (highlighted in green) is kept. Every other member of every group is moved."
+            + (unsure > 0
+                ? $"\n\n{unsure:N0} of them do not look the same as the copy being kept: a closer comparison found a difference, as between two frames of a burst, a crop or an edit. "
+                    + "Move Lesser Copy of Each Matching Pair leaves those alone."
+                : ""));
+    }
+
+    /// <summary>What makes a pair one whose lesser file can go unseen, for a section heading.</summary>
+    private static string DescribePair(DuplicateGroup group) => group.Pair switch
+    {
+        PairKind.Repaired => "a copy repaired after damage, and the same picture undamaged",
+        PairKind.LooksSame => "the same picture, one copy smaller or more compressed",
+        PairKind.Identical when group.Kind == DuplicateKind.Exact => "exact copies",
+        PairKind.Identical => "the same picture pixel for pixel; only the files differ",
+        _ => "",
+    };
+
+    /// <summary>
+    /// Moves the lesser file of every matching pair: duplicate groups of exactly two whose
+    /// second file is the same bytes or pixels as the first, looks the same and is no
+    /// larger, or is a repaired copy of a picture the first holds undamaged.
+    /// </summary>
+    private async void DeletePairCopiesMenuItem_Click(object? sender, EventArgs e)
+    {
+        var pairs = _duplicates?.Groups.Where(g => g.Pair != PairKind.None).ToList() ?? [];
+        int identical = pairs.Count(g => g.Pair == PairKind.Identical);
+        int same = pairs.Count(g => g.Pair == PairKind.LooksSame);
+        int repaired = pairs.Count(g => g.Pair == PairKind.Repaired);
+        int others = (_duplicates?.Groups.Count ?? 0) - pairs.Count;
+        var parts = new List<string>(3);
+        if (identical > 0) parts.Add($"{identical:N0} the same bytes or pixels as the file kept");
+        if (same > 0) parts.Add($"{same:N0} that look the same and are no larger");
+        if (repaired > 0) parts.Add($"{repaired:N0} repaired after damage where the picture is also here undamaged");
+        await RemoveFilesAsync(pairs.Select(g => g.Files[1]).ToList(), "lesser copies of matching pairs",
+            "One file of each pair of duplicates is moved, and only where there are just the two and nothing needs judging: "
+            + string.Join("; ", parts) + ". The Matching Pairs tab shows every pair, with the file that stays in green."
+            + (others > 0 ? $"\n\n{others:N0} other duplicate group(s) are left as they are: three or more files, or two that differ in some way." : ""));
     }
 
     private static bool IsHeic(ImageFile file) =>
@@ -1716,7 +1757,12 @@ public partial class MainForm : Form
         int exact = report.Matches.Values.Count(m => m.IsExact);
         int similar = report.Matches.Count - exact;
         int removable = report.Matches.Count - report.Groups.Count;
-        var text = $"{report.Groups.Count:N0} duplicate group(s) covering {report.Matches.Count:N0} file(s): {exact:N0} exact copies, {similar:N0} similar. Best copy highlighted in each group; {removable:N0} file(s) could be removed.";
+var text = $"{report.Groups.Count:N0} duplicate group(s) covering {report.Matches.Count:N0} file(s): {exact:N0} exact copies, {similar:N0} similar. Best copy highlighted in each group; {removable:N0} file(s) could be removed.";
+        int pairs = report.Groups.Count(g => g.Pair != PairKind.None);
+        if (pairs > 0)
+        {
+            text += $" {pairs:N0} are matching pairs, whose lesser file can go without a look (Matching Pairs tab).";
+        }
         if (report.FilesUndecodable > 0)
         {
             text += $" {report.FilesUndecodable:N0} file(s) could not be decoded.";
@@ -1797,7 +1843,7 @@ public partial class MainForm : Form
             foreach (var group in duplicates.Groups)
             {
                 string kind = group.Kind == DuplicateKind.Exact ? "exact copies" : group.Files.All(f => f.IsVideo) ? "similar videos" : "similar images";
-                var listGroup = new ListViewGroup($"Duplicate group {group.Id}: {group.Files.Count} {kind}");
+                var listGroup = new ListViewGroup($"Duplicate group {group.Id}: {group.Files.Count} {kind}{(group.Pair != PairKind.None ? " (matching pair)" : "")}");
                 imageListView.Groups.Add(listGroup);
 
                 foreach (var file in group.Files)
@@ -2009,6 +2055,7 @@ public partial class MainForm : Form
         deleteLivePhotoClipsMenuItem.Enabled = !busy && _livePhotos?.ClipsWithPhoto.Any() == true;
         deleteOrphanClipsMenuItem.Enabled = !busy && _livePhotos?.ConfirmedOrphans.Any() == true;
         deleteDuplicateCopiesMenuItem.Enabled = !busy && _duplicates?.Groups.Count > 0;
+        deletePairCopiesMenuItem.Enabled = !busy && _duplicates?.Groups.Any(g => g.Pair != PairKind.None) == true;
         deleteHeicMenuItem.Enabled = !busy && _files.Any(IsHeic);
         deleteHeicWithJpegMenuItem.Enabled = !busy && _files.Any(IsHeic) && HeicWithJpeg().Count > 0;
         moveToUploadMenuItem.Enabled = !busy && _files.Count > 0;

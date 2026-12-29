@@ -110,23 +110,44 @@ public sealed partial record ImageQuality(int Width, int Height, double Sharpnes
 
     /// <summary>
     /// 0 for a name a camera or phone would write (IMG_1234, DSC_0001, 20180420_164721, PXL_...),
-    /// 1 for any other plain name, 2 for a name that marks a copy or an edit
-    /// ("IMG_1234 (1)", "IMG_1234(1)", "Copy of ...", "... - Copy", "IMG_1234-edited", "IMG_1234~2").
+    /// 1 for any other plain name, 2 for the bare number a file-recovery tool gives what it
+    /// finds ("00001926[17]", "f1234567"), 3 for a name that marks a copy, an edit or a repair
+    /// ("IMG_1234 (1)", "IMG_1234(1)", "Copy of ...", "... - Copy", "IMG_1234-edited", "IMG_1234~2", "IMG_1234_rebuilt").
     /// </summary>
     public static int RankName(string path)
     {
         string name = Path.GetFileNameWithoutExtension(path);
         if (CopyMarker().IsMatch(name))
         {
-            return 2;
+            return CopyName;
         }
-        return CameraName().IsMatch(name) ? 0 : 1;
+        if (CameraName().IsMatch(name))
+        {
+            return 0;
+        }
+        return RecoveredName().IsMatch(name) ? 2 : 1;
     }
 
-    [GeneratedRegex(@"(\s?\(\d+\)$|^Copy of\s|\s-\s?Copy(\s\(\d+\))?$|[-_ ]\(?(edited|edit|copy|kopie)\)?$|~\d+$)", RegexOptions.IgnoreCase)]
+    /// <summary>The <see cref="NameRank"/> of a name that marks a copy, an edit or a repair.</summary>
+    public const int CopyName = 3;
+
+    [GeneratedRegex(@"^f?\d{6,}(\[\d+\]|_5B\d+_5D)?$", RegexOptions.IgnoreCase)]
+    private static partial Regex RecoveredName();
+
+    [GeneratedRegex(@"(\s?\(\d+\)$|^Copy of\s|\s-\s?Copy(\s\(\d+\))?$|[-_ ]\(?(edited|edit|copy|kopie)\)?$|~\d+$|_(rebuilt|restored|preview)$)", RegexOptions.IgnoreCase)]
     private static partial Regex CopyMarker();
 
-    [GeneratedRegex(@"^(IMG|IMG_E|DSC|DSCN|DSCF|DSC_|PXL|MVIMG|P|_MG|DJI|GOPR|PANO|VID)[-_]?\d{3,}|^\d{8}[-_]\d{6}|^\d{4}-\d{2}-\d{2}[ _]\d{2}[.:_-]\d{2}", RegexOptions.IgnoreCase)]
+    /// <summary>
+    /// True for a name Restore Damaged Pictures gives the copies it writes ("..._rebuilt",
+    /// "..._restored", "..._preview"): a picture put back together, cut short or taken from
+    /// the camera's preview, never the original.
+    /// </summary>
+    public static bool IsRepairName(string path) => RepairMarker().IsMatch(Path.GetFileNameWithoutExtension(path));
+
+    [GeneratedRegex(@"_(rebuilt|restored|preview)$", RegexOptions.IgnoreCase)]
+    private static partial Regex RepairMarker();
+
+    [GeneratedRegex(@"^(IMG|IMG_E|IMG_E|DSC|DSCN|DSCF|DSC_|PXL|MVIMG|P|_MG|DJI|GOPR|PANO|VID)[-_]?\d{3,}|^\d{8}[-_]\d{6}|^\d{4}-\d{2}-\d{2}[ _]\d{2}[.:_-]\d{2}", RegexOptions.IgnoreCase)]
     private static partial Regex CameraName();
 
     public int CompareTo(ImageQuality? other)
@@ -148,7 +169,7 @@ public sealed partial record ImageQuality(int Width, int Height, double Sharpnes
     {
         var parts = new List<string>(2);
         if (!HasCameraExif) parts.Add("no camera metadata");
-        if (NameRank == 2) parts.Add("copy-style name");
+        if (NameRank == CopyName) parts.Add("copy-style name");
         return string.Join(", ", parts);
     }
 }

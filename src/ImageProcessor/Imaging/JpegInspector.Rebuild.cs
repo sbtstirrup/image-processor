@@ -28,14 +28,44 @@ public sealed class JpegRebuildPlan
     public double RealFraction => TotalUnits > 0 ? (double)(SoundUnits + RecoveredUnits) / TotalUnits : 0;
     public double RecoveredFraction => TotalUnits > 0 ? (double)RecoveredUnits / TotalUnits : 0;
 
+    /// <summary>Units in each row of the picture, and the size of one in pixels.</summary>
+    public int UnitsAcross { get; init; }
+    public int UnitWidth { get; init; }
+    public int UnitHeight { get; init; }
+    /// <summary>The stretches of real picture data, in the order they come in the rebuilt picture.</summary>
+    public IReadOnlyList<JpegRebuildPart> Parts { get; init; } = [];
+
     internal IReadOnlyList<object> Runs { get; init; } = [];
 
     public override string ToString() =>
         $"{TotalUnits} units: {SoundUnits} sound, {RecoveredUnits} recovered in {RecoveredRuns} run(s), {FilledUnits} filled; " + string.Join("; ", Runs);
 }
 
+/// <summary>One stretch of real picture data in a rebuilt picture: which units it fills.</summary>
+public sealed record JpegRebuildPart(int FirstUnit, int Count, bool Recovered, bool Approximate)
+{
+    /// <summary>Where in the damaged file its first unit starts, in bits. For checking against the truth.</summary>
+    internal long StartBit { get; init; }
+}
+
 public static partial class JpegInspector
 {
+    /// <summary>
+    /// For checking a rebuild against the truth: where every unit of a sound picture starts, as
+    /// a position in bits, with the unit's number. Null if the picture is not read block by block.
+    /// </summary>
+    internal static Dictionary<long, int>? UnitStarts(byte[] data, JpegPicture picture)
+    {
+        if (picture.Layout is not Layout layout)
+        {
+            return null;
+        }
+        var trace = Read(data, layout, picture.DataStart, data.Length, phase: 0, nextRestart: 0, layout.Total);
+        var starts = new Dictionary<long, int>(trace.Count);
+        for (int i = 0; i < trace.Count; i++) starts[trace.Key(i)] = i;
+        return starts;
+    }
+
     /// <summary>How well a recovered stretch must match the preview, 0 to 1, to be put anywhere.</summary>
     private const double MinMatch = 0.6;
 
@@ -44,6 +74,26 @@ public static partial class JpegInspector
 
     /// <summary>How much better the best place for recovered data must fit the preview than any other.</summary>
     private const double StandsOut = 0.01;
+
+    /// <summary>A stretch less like the preview than this is not this picture.</summary>
+    private const double ForeignBelow = 0.3;
+    /// <summary>A stretch of fewer rows of units than this is placed only approximately, without restart markers.</summary>
+    private const int FewRows = 16;
+    /// <summary>The most, in levels, that what is filled in is moved to meet the real rows beside it.</summary>
+    private const float MaxFillShift = 32;
+    /// <summary>A stretch of fewer rows of units than this must match the preview this closely.</summary>
+    private const int ShortRows = 32;
+    private const double ShortMatch = 0.75;
+    /// <summary>One row less like the preview than this, at the edge of a stretch, is left out.</summary>
+    private const double RowBelow = 0.5;
+    /// <summary>A stretch at least this like the preview is plainly this picture.</summary>
+    private const double Close = 0.8;
+
+    /// <summary>
+    /// A jump in level against the preview, from one band of rows to the next, larger than this
+    /// (in levels of 0 to 255) is two files' data joined. In 59 sound photographs the largest was 7.
+    /// </summary>
+    private const double LevelJump = 12;
 
     private sealed record Layout(Component[] Components, Huffman?[] Dc, Huffman?[] Ac, int[][] Quant, int UnitsAcross, int UnitRows, int RestartInterval)
     {
@@ -78,6 +128,8 @@ public static partial class JpegInspector
         public int[] Initial = [];
         /// <summary>The picture's end mark follows the last unit.</summary>
         public bool ReachedEnd;
+        /// <summary>And nothing but blank follows the end mark in the file.</summary>
+        public bool EndIsLast;
         /// <summary>Read to the limit with no rule broken.</summary>
         public bool Clean;
         /// <summary>Why the reading stopped, for diagnosis.</summary>
@@ -136,27 +188,90 @@ public static partial class JpegInspector
         int total = layout.Total;
         var runs = new List<Run>();
         var sound = Read(data, layout, picture.DataStart, picture.SoundEnd, phase: 0, nextRestart: 0, total);
-        int placed = 0;
         if (sound.Count > 0)
         {
             runs.Add(new Run { Trace = sound, Count = sound.Count, Offset = new int[layout.Components.Length] });
-            placed = sound.Count;
         }
-        int soundUnits = placed;
+        int soundUnits = sound.Count;
 
         Guide? guide = preview is null ? null : Guide.Create(data, preview, picture, layout);
 
-        foreach (var (resume, limit) in ResumePoints(data, picture.SoundEnd))
+        // A stretch that reads without a fault can still be part this picture and part another
+        // from the same camera, joined where one cluster follows another. Placing a stretch
+        // keeps the longest part of it that is this picture; what was cut from either end is
+        // then tried on its own, since more of this picture may follow the other's. A stretch
+        // that cannot be placed at all is tried in halves, down to eight rows of units.
+        var soundRun = runs.Count > 0 ? runs[0] : null;
+        int minimum = Math.Max(16, layout.UnitsAcross / 4);
+        void Take(Run run, int depth)
         {
-            if (placed >= total)
+            if (run.Count < minimum)
             {
-                break;
+                return;
             }
-            if (FindRun(data, layout, resume, limit, total) is { } run && Place(run, layout, guide, placed, total, runs.Count > 0 ? runs[0] : null))
+            // One picture's data comes in the file in the order it comes in the picture.
+            int from = run.From, count = run.Count, lower = 0, upper = total;
+            long key = run.Trace.Key(from);
+            foreach (var other in runs)
+            {
+                if (other.Trace.Key(other.From) < key) lower = Math.Max(lower, other.FirstUnit + other.Count);
+                else upper = Math.Min(upper, other.FirstUnit);
+            }
+            Run Piece(int start, int length) => new()
+            {
+                Trace = run.Trace, From = start, Count = length, Offset = new int[layout.Components.Length],
+                Modulus = run.Modulus, Residue = ((run.Residue + start - run.From) % run.Modulus + run.Modulus) % run.Modulus,
+            };
+
+            if (Place(run, layout, guide, lower, upper, total, soundRun))
             {
                 runs.Add(run);
-                placed = run.FirstUnit + run.Count;
+                if (depth < 4)
+                {
+                    Take(Piece(from, run.From - from), depth + 1);
+                    Take(Piece(run.From + run.Count, from + count - run.From - run.Count), depth + 1);
+                }
             }
+            else if (guide is not null && depth < 3 && count >= 16 * layout.UnitsAcross)
+            {
+                int half = count / 2;
+                if (layout.RestartInterval > 0) half -= (from + half) % layout.RestartInterval;
+                var (first, second) = (Piece(from, half), Piece(from + half, count - half));
+                Take(first, depth + 1);
+                Take(second, depth + 1);
+            }
+        }
+
+        // What follows the fault is gone through a cluster at a time: blank stretches are
+        // stepped over, and so is anything that does not read as picture data (a recovered
+        // file is often clusters of several files run together).
+        int at = Math.Max(picture.SoundEnd, picture.DataStart);
+        while (at + Cluster <= data.Length)
+        {
+            if (IsBlank(data, at))
+            {
+                at += Sector;
+                continue;
+            }
+            int limit = at;
+            while (limit + Sector <= data.Length && !IsBlank(data, limit)) limit += Sector;
+            if (limit + Sector > data.Length) limit = data.Length;
+            int next = (at / Cluster + 1) * Cluster;
+            if (limit - at < Cluster || (layout.RestartInterval == 0 && !ReadsOn(data, layout, at, Math.Min(limit, at + 3 * Cluster))))
+            {
+                at = Math.Min(next, Math.Max(limit, at + Sector));
+                continue;
+            }
+            if (FindRun(data, layout, at, limit, total) is not { } run)
+            {
+                // With restart markers the whole stretch was searched for one that reads.
+                at = layout.RestartInterval > 0 ? limit : next;
+                continue;
+            }
+            Take(run, 0);
+            // Carry on from the cluster after the one its last unit is in.
+            var read = run.Trace;
+            at = read.Clean && !read.ReachedEnd ? limit : Math.Max(next, (read.Pos[read.Count - 1] / Cluster + 1) * Cluster);
         }
 
         return new JpegRebuildPlan
@@ -170,32 +285,214 @@ public static partial class JpegInspector
             PlacementApproximate = runs.Any(r => r.Approximate),
             ToneGuessed = guide is null && layout.RestartInterval == 0 && runs.Count > (soundUnits > 0 ? 1 : 0),
             Runs = runs,
+            UnitsAcross = layout.UnitsAcross,
+            UnitWidth = 8 * layout.HMax,
+            UnitHeight = 8 * layout.VMax,
+            Parts = [.. runs.OrderBy(r => r.FirstUnit).Select(r => new JpegRebuildPart(r.FirstUnit, r.Count, r.Trace != sound, r.Approximate) { StartBit = r.Trace.Key(r.From) })],
         };
     }
 
-    /// <summary>The places after the fault where picture data may resume: the end of each blank stretch, with where the next begins.</summary>
-    private static List<(int Resume, int Limit)> ResumePoints(byte[] data, int from)
+    /// <summary>
+    /// How alike a stretch of a reading and the preview are where it would go: 1 the same
+    /// pattern of light and dark, 0 nothing in common. NaN if both are too plain to tell (a
+    /// spread under 8 levels), or with <paramref name="blankUnknown"/> if the preview has
+    /// nothing at all there, as one that was itself cut short does.
+    /// </summary>
+    private static double Likeness(Trace trace, int from, int length, Layout layout, Guide guide, int unit, bool blankUnknown = false)
     {
-        var ends = new List<int>();
-        var starts = new List<int>();
-        bool inBlank = false;
-        for (int s = Math.Max(0, from) / Sector * Sector; s + Sector <= data.Length; s += Sector)
+        double scale = layout.DcStep(0) / 8.0;
+        double sa = 0, sg = 0, saa = 0, sgg = 0, sag = 0;
+        for (int i = 0; i < length; i++)
         {
-            bool blank = IsBlank(data, s);
-            if (blank && !inBlank) starts.Add(s);
-            if (!blank && inBlank) ends.Add(s);
-            inBlank = blank;
+            double x = trace.Luma[from + i] * scale, y = guide.Y[unit + i];
+            sa += x; sg += y; saa += x * x; sgg += y * y; sag += x * y;
         }
-        var points = new List<(int, int)>();
-        foreach (int end in ends)
+        double va = saa / length - sa * sa / length / length, vg = sgg / length - sg * sg / length / length;
+        if ((va < 64 && vg < 64) || (blankUnknown && vg <= 1))
         {
-            int next = starts.FirstOrDefault(s => s > end, data.Length);
-            if (next - end >= Cluster)
+            return double.NaN;
+        }
+        return va > 1 && vg > 1 ? (sag / length - sa * sg / length / length) / Math.Sqrt(va * vg) : 0;
+    }
+
+    /// <summary>
+    /// As <see cref="Likeness"/>, for one of the two colour channels: how alike the pattern of
+    /// colour is. NaN unless both have some (a spread of 6 levels).
+    /// </summary>
+    private static double Colour(Trace trace, int from, int length, Layout layout, Guide guide, int unit, int c)
+    {
+        int components = layout.Components.Length;
+        double scale = layout.DcStep(c) / 8.0;
+        var plane = c == 1 ? guide.Cb : guide.Cr;
+        double sa = 0, sg = 0, saa = 0, sgg = 0, sag = 0;
+        for (int i = 0; i < length; i++)
+        {
+            double x = trace.Pred[(from + i) * components + c] * scale, y = plane[unit + i];
+            sa += x; sg += y; saa += x * x; sgg += y * y; sag += x * y;
+        }
+        double va = saa / length - sa * sa / length / length, vg = sgg / length - sg * sg / length / length;
+        return va < 36 || vg < 36 ? double.NaN : (sag / length - sa * sg / length / length) / Math.Sqrt(va * vg);
+    }
+
+    /// <summary>
+    /// How far a stretch of a reading sits from the preview where it would go, for each colour
+    /// channel, in levels of 0 to 255 (the middle one of the differences, unit by unit).
+    /// </summary>
+    private static double[] Level(Trace trace, int from, int length, Layout layout, Guide guide, int unit)
+    {
+        int components = layout.Components.Length, channels = components >= 3 ? 3 : 1;
+        var level = new double[channels];
+        var differences = new float[length];
+        for (int c = 0; c < channels; c++)
+        {
+            float scale = layout.DcStep(c) / 8f;
+            var plane = c == 0 ? guide.Y : c == 1 ? guide.Cb : guide.Cr;
+            for (int i = 0; i < length; i++)
             {
-                points.Add((end, next));
+                float own = c == 0 ? trace.Luma[from + i] : trace.Pred[(from + i) * components + c];
+                differences[i] = plane[unit + i] - 128 - own * scale;
+            }
+            Array.Sort(differences);
+            level[c] = differences[length / 2];
+        }
+        return level;
+    }
+
+    /// <summary>What is wrong with a picture that reads soundly but is partly another picture's data.</summary>
+    public const string OtherPicture = "The picture stops matching its own preview";
+
+    /// <summary>
+    /// Looks for a fault that breaks none of the format's rules: part of another picture from
+    /// the same camera where this one's data should be, which reads perfectly and shows as a
+    /// band of the wrong picture, shifted and miscoloured. The camera's preview of the whole
+    /// scene gives it away. Returns the picture as it is if nothing is wrong (or nothing can be
+    /// told), otherwise the picture ending where the preview stops matching, as if the file
+    /// stopped there, with <see cref="OtherPicture"/> as its problem.
+    /// <para>
+    /// The preview must first be shown to be this picture's, since software that crops or
+    /// turns a picture can leave the old preview behind: the rows above the fault have to match
+    /// it closely, and there have to be enough of them. Then, straight after a band that matches,
+    /// a band of four rows of units must look nothing like it, with at least three such and most
+    /// of the rest of the picture like that, and no band after may match again: data from another file pushes everything after it out of place, so
+    /// the picture does not come back. A band where both are plain, or the preview is blank, is
+    /// not judged. All of that is to keep sound pictures from being faulted: over 27,658 of them, a
+    /// looser rule (two bands, judged wherever either had detail) faulted 23 that were sound,
+    /// through previews with a blank part, a date stamped on the picture alone, or fine texture a
+    /// small preview cannot show; and a test of the level against the preview faulted 469.
+    /// </para>
+    /// </summary>
+    public static JpegPicture MatchPreview(byte[] data, JpegPicture picture, JpegPicture? preview)
+    {
+        if (preview is null || picture.Layout is not Layout layout || !picture.Walked || picture.GoodRows == 0
+            || Guide.Create(data, preview, picture, layout) is not { } guide)
+        {
+            return picture;
+        }
+        int end = picture.Complete ? (picture.Ended ? picture.End : data.Length) : picture.SoundEnd;
+        var trace = Read(data, layout, picture.DataStart, Math.Min(end, data.Length), 0, 0, layout.Total);
+        int band = 4 * layout.UnitsAcross, bands = trace.Count / band;
+        var like = new double[bands];
+        for (int i = 0; i < bands; i++)
+        {
+            like[i] = Likeness(trace, i * band, band, layout, guide, i * band, blankUnknown: true);
+        }
+        JpegPicture CutAfter(int good)
+        {
+            // The join is at a cluster boundary after the last band that was plainly this picture.
+            int cut = Math.Max(picture.DataStart, trace.Pos[(good + 1) * band] / Cluster * Cluster);
+            return Inspect(data[..cut], picture.Offset) is { } shortened
+                ? shortened with { Problem = OtherPicture, ProblemOffset = cut }
+                : picture;
+        }
+
+        if (!picture.Complete)
+        {
+            // Known to be damaged, so there is no sound picture to wrong by doubting it: the
+            // data before the fault is only as good as its match with the preview. What was
+            // read may run on into another picture's data, which breaks no rule until it ends.
+            // Cut back to the last band that plainly is this picture, if anything after it is
+            // plainly not: unlike the preview, or at a different level against it.
+            var close = new List<double>();
+            double[]? reference = null;
+            int good = -1, firstOff = -1;
+            for (int i = 0; i < bands; i++)
+            {
+                var level = Level(trace, i * band, band, layout, guide, i * band);
+                bool plain = double.IsNaN(like[i]);
+                bool jump = reference is not null && Jump(level, reference) > LevelJump;
+                if (!jump && (plain ? reference is not null : like[i] >= MinMatch))
+                {
+                    good = i;
+                    firstOff = -1;
+                    reference = level;
+                    if (!plain) close.Add(like[i]);
+                }
+                else if (firstOff < 0 && good >= 0 && (jump || (!plain && like[i] < ForeignBelow)))
+                {
+                    firstOff = i;
+                }
+            }
+            close.Sort();
+            return firstOff >= 0 && close.Count >= 4 && close[close.Count / 2] >= Close ? CutAfter(good) : picture;
+        }
+
+        var before = new List<double>(); // the bands so far that could be judged
+        int lastGood = -1, since = 0;    // the last band plainly this picture, and those judged since
+        for (int i = 0; i < bands; i++)
+        {
+            if (double.IsNaN(like[i]))
+            {
+                continue;
+            }
+            if (like[i] < ForeignBelow && lastGood >= 0 && since <= 1 && before.Count >= 4)
+            {
+                // A band unlike the preview, straight after one that matched. From here on, is
+                // most of it unlike, and none of it this picture again?
+                int judged = 0, unlike = 0;
+                bool returns = false;
+                for (int j = i; j < bands; j++)
+                {
+                    if (double.IsNaN(like[j])) continue;
+                    judged++;
+                    if (like[j] < ForeignBelow) unlike++;
+                    returns |= like[j] >= MinMatch;
+                }
+                var sorted = before.Order().ToList();
+                if (!returns && unlike >= 3 && unlike * 2 >= judged && sorted[sorted.Count / 2] >= Close)
+                {
+                    return CutAfter(lastGood);
+                }
+            }
+            before.Add(like[i]);
+            since++;
+            if (like[i] >= Close)
+            {
+                lastGood = i;
+                since = 0;
             }
         }
-        return points;
+        return picture;
+    }
+
+    /// <summary>
+    /// Whether the data at <paramref name="start"/> reads as this kind of picture data for a few
+    /// clusters, from some bit of a unit. Other data breaks the format's rules within a few
+    /// hundred bytes, whichever bit it is read from.
+    /// </summary>
+    private static bool ReadsOn(byte[] data, Layout layout, int start, int limit)
+    {
+        for (int from = start; from < start + 8 && from < limit; from++)
+        {
+            for (int phase = 0; phase < layout.BlockComponents.Length; phase++)
+            {
+                var trace = Read(data, layout, from, limit, phase, 0, layout.Total);
+                if (trace.Clean && trace.Count >= 16)
+                {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     /// <summary>Reads units from <paramref name="start"/> until the limit, the picture's end, or a broken rule.</summary>
@@ -230,6 +527,8 @@ public static partial class JpegInspector
             if (pos + 1 < data.Length && data[pos] == 0xFF && data[pos + 1] == 0xD9)
             {
                 trace.ReachedEnd = true;
+                trace.EndIsLast = true;
+                for (int rest = pos + 2; rest < data.Length && trace.EndIsLast; rest++) trace.EndIsLast = data[rest] is 0 or 0xFF;
                 break;
             }
             int bitsLeft = bits.BitsLeft;
@@ -278,7 +577,7 @@ public static partial class JpegInspector
         {
             // Restart markers say exactly where a unit starts, and the flat values start afresh there.
             int tried = 0;
-            for (int p = resume; p + 1 < limit && tried < 4; p++)
+            for (int p = resume; p + 1 < limit && tried < 512; p++)
             {
                 if (data[p] == 0xFF && data[p + 1] is >= 0xD0 and <= 0xD7)
                 {
@@ -296,17 +595,20 @@ public static partial class JpegInspector
         }
 
         // No markers: try every block of a unit as the one the data resumes in, from the first few bytes.
+        // A reading that gets to the limit is the one; so is one that stops where another did,
+        // which is where the data stops being this picture's.
         Trace? best = null;
         int bestStart = 0;
-        for (int start = resume; start < resume + 24 && start < limit && best?.Clean != true; start++)
+        bool settled = false;
+        for (int start = resume; start < resume + 24 && start < limit && !settled; start++)
         {
-            for (int phase = 0; phase < layout.BlockComponents.Length; phase++)
+            for (int phase = 0; phase < layout.BlockComponents.Length && !settled; phase++)
             {
                 var trace = Read(data, layout, start, limit, phase, 0, total);
+                settled = trace.Count >= minimum && (trace.Clean || (best is { Count: > 0 } && trace.Key(trace.Count - 1) == best.Key(best.Count - 1)));
                 if (trace.Count > (best?.Count ?? 0))
                 {
                     (best, bestStart) = (trace, start);
-                    if (trace.Clean) break;
                 }
             }
         }
@@ -342,40 +644,77 @@ public static partial class JpegInspector
             : null;
     }
 
-    /// <summary>Decides which unit of the picture the run starts at and what its true flat values are. False if it cannot be placed.</summary>
-    private static bool Place(Run run, Layout layout, Guide? guide, int placed, int total, Run? sound)
+    /// <summary>
+    /// Decides which unit of the picture the run starts at and what its true flat values are,
+    /// and keeps only the part of it that is this picture. It must go between units
+    /// <paramref name="lower"/> and <paramref name="upper"/>. False if it cannot be placed; a
+    /// run that is not placed is left as it was given.
+    /// </summary>
+    private static bool Place(Run run, Layout layout, Guide? guide, int lower, int upper, int total, Run? sound)
     {
         var trace = run.Trace;
         int interval = layout.RestartInterval;
-        int modulus = run.Modulus, residue = run.Residue;
+        int from = run.From, count = run.Count;
+        int minimum = Math.Max(16, layout.UnitsAcross / 4);
 
-        int first;
-        if (trace.ReachedEnd)
+        // If the picture's end mark follows it, it is the end of the picture: unless its last
+        // rows are not this picture's, when the end mark is another picture's too.
+        bool toEnd = trace.ReachedEnd && from + count == trace.Count;
+        int first = toEnd ? total - count : -1;
+        (int Start, int End) kept = (0, count);
+        if (toEnd && guide is not null)
         {
-            first = total - run.Count;
-            if (first < placed || first % modulus != residue % modulus)
+            kept = Keep(trace, from, count, first, layout, guide, last: true);
+            toEnd = kept.End > 0;
+        }
+        if (!toEnd)
+        {
+            if (guide is null || count > upper - lower)
             {
                 return false;
             }
-            // A recovered file can hold the end of another picture from the same camera instead.
-            if (guide is not null && Slide(run, layout, guide, 0, total, judgeAt: first) < 0)
-            {
-                return false;
-            }
-        }
-        else if (guide is null || run.Count > total - placed)
-        {
-            return false;
-        }
-        else
-        {
-            first = Slide(run, layout, guide, placed, total);
+            first = Slide(run, layout, guide, lower, upper);
             if (first < 0)
             {
                 return false;
             }
+            kept = Keep(trace, from, count, first, layout, guide, last: false);
         }
-        run.FirstUnit = first;
+        // With a preview to judge by, under four rows is too little to tell this picture from
+        // another: the end of a preview inside another file's start reads as a picture's end.
+        if (kept.End - kept.Start < (guide is null ? minimum : 4 * layout.UnitsAcross))
+        {
+            return false;
+        }
+        if (guide is not null)
+        {
+            // What is kept must be this picture. Where both are too plain to tell, only an end
+            // mark that is the last thing in the file will do: another file's start has the
+            // end mark of its own preview in it, with more of that file after.
+            double whole = Likeness(trace, from + kept.Start, kept.End - kept.Start, layout, guide, first + kept.Start);
+            // A short stretch has to match more closely: a strip of another picture is as
+            // like this one somewhere as light at the top and dark at the bottom makes it.
+            double bar = kept.End - kept.Start < ShortRows * layout.UnitsAcross ? ShortMatch : MinMatch;
+            if (whole < bar || (double.IsNaN(whole) && !(toEnd && trace.EndIsLast)))
+            {
+                return false;
+            }
+            // And in colour too, where there is any: brightness alone is the same in many pictures.
+            for (int c = 1; c < Math.Min(3, layout.Components.Length); c++)
+            {
+                if (Colour(trace, from + kept.Start, kept.End - kept.Start, layout, guide, first + kept.Start, c) < ForeignBelow)
+                {
+                    return false;
+                }
+            }
+        }
+        (from, count, first) = (from + kept.Start, kept.End - kept.Start, first + kept.Start);
+        if (first < lower || first + count > upper || first % run.Modulus != ((run.Residue + from - run.From) % run.Modulus + run.Modulus) % run.Modulus)
+        {
+            return false;
+        }
+        (run.From, run.Count, run.FirstUnit) = (from, count, first);
+        run.Residue = first % run.Modulus;
 
         if (interval > 0)
         {
@@ -416,6 +755,113 @@ public static partial class JpegInspector
     }
 
     /// <summary>
+    /// The part of a placed stretch to keep, as offsets into it: the longest run of pairs of
+    /// rows that are this picture and all at one level, or with <paramref name="last"/> the
+    /// one that reaches the stretch's end (nothing, End 0, if its last rows are not this
+    /// picture). A pair of rows is not this picture if it looks nothing like the preview
+    /// there; and where the level against the preview jumps from one pair to the next, two
+    /// files' data join, even if both show the same scene. A pair more is dropped at each cut,
+    /// since the join can fall inside a pair that still passes.
+    /// </summary>
+    private static (int Start, int End) Keep(Trace trace, int from, int count, int first, Layout layout, Guide guide, bool last)
+    {
+        int pair = 2 * layout.UnitsAcross, pairs = count / pair;
+        if (pairs < 2)
+        {
+            return (0, count);
+        }
+        var ok = new bool[pairs];
+        var level = new double[pairs][];
+        for (int i = 0; i < pairs; i++)
+        {
+            int start = i * pair, length = i == pairs - 1 ? count - start : pair;
+            double likeness = Likeness(trace, from + start, length, layout, guide, first + start);
+            ok[i] = double.IsNaN(likeness) || likeness >= ForeignBelow;
+            level[i] = Level(trace, from + start, length, layout, guide, first + start);
+        }
+
+        (int Start, int End) best = (0, 0);
+        int open = -1;
+        for (int i = 0; i <= pairs; i++)
+        {
+            bool joins = i < pairs && ok[i] && open >= 0 && Jump(level[i], level[i - 1]) <= LevelJump;
+            if (open >= 0 && !joins)
+            {
+                if (last ? i == pairs : i - open > best.End - best.Start)
+                {
+                    best = (open, i);
+                }
+                open = -1;
+            }
+            if (i < pairs && ok[i] && open < 0)
+            {
+                open = i;
+            }
+        }
+        if (best.End == 0)
+        {
+            return (0, 0);
+        }
+
+        int keepFrom = best.Start * pair, keepTo = best.End == pairs ? count : best.End * pair;
+        if (best.End < pairs) keepTo -= pair;
+        if (best.Start > 0)
+        {
+            keepFrom += pair;
+            int interval = layout.RestartInterval;
+            if (interval > 0) keepFrom += (interval - (from + keepFrom) % interval) % interval; // flat values are sound from a marker on
+        }
+        if (keepTo <= keepFrom)
+        {
+            return (0, 0);
+        }
+
+        // The first and last few rows, each on its own. A reading that began in other data runs
+        // through a join and settles into this picture's, and one that ends at a fault may have
+        // run into other data first: up to a row of either hides in a pair that passes.
+        int across = layout.UnitsAcross, edge = keepFrom;
+        for (int at = keepFrom, row = 0; row < 4 && at < keepTo; row++)
+        {
+            int length = Math.Min(across - (first + at) % across, keepTo - at);
+            if (length >= across / 4 && Likeness(trace, from + at, length, layout, guide, first + at) < RowBelow)
+            {
+                edge = at + length;
+            }
+            at += length;
+        }
+        if (edge > keepFrom)
+        {
+            keepFrom = edge;
+            int interval = layout.RestartInterval;
+            if (interval > 0) keepFrom += (interval - (from + keepFrom) % interval) % interval;
+        }
+        if (!last || best.End < pairs)
+        {
+            edge = keepTo;
+            for (int at = keepTo, row = 0; row < 4 && at > keepFrom; row++)
+            {
+                int length = (first + at) % across;
+                length = Math.Min(length == 0 ? across : length, at - keepFrom);
+                if (length >= across / 4 && Likeness(trace, from + at - length, length, layout, guide, first + at - length) < RowBelow)
+                {
+                    edge = at - length;
+                }
+                at -= length;
+            }
+            keepTo = edge;
+        }
+        return keepTo > keepFrom ? (keepFrom, keepTo) : (0, 0);
+    }
+
+    /// <summary>The largest difference between two levels, over the colour channels.</summary>
+    private static double Jump(double[] a, double[] b)
+    {
+        double jump = 0;
+        for (int c = 0; c < a.Length; c++) jump = Math.Max(jump, Math.Abs(a[c] - b[c]));
+        return jump;
+    }
+
+    /// <summary>
     /// Finds where the run fits the preview: the unit it starts at, or -1 if no place stands out.
     /// <para>
     /// The run itself says which column it starts in, when the picture's left and right edges
@@ -425,7 +871,7 @@ public static partial class JpegInspector
     /// well as it does in its true place.
     /// </para>
     /// </summary>
-    private static int Slide(Run run, Layout layout, Guide guide, int placed, int total, int judgeAt = -1)
+    private static int Slide(Run run, Layout layout, Guide guide, int lower, int upper)
     {
         var trace = run.Trace;
         int across = layout.UnitsAcross, count = run.Count, channels = layout.Components.Length >= 3 ? 3 : 1;
@@ -493,50 +939,9 @@ public static partial class JpegInspector
             return weight > 0 ? fit / weight : -1;
         }
 
-        // A recovered file can run on from this picture into part of another taken with the same
-        // camera, which reads just as well. Whether a stretch of the run is this picture at all:
-        // its brightness must follow the preview's there, unless both are too plain to tell (a
-        // spread under 8 levels).
-        bool Belongs(int k, int from, int length, double atLeast)
-        {
-            double sa = 0, sg = 0, saa = 0, sgg = 0, sag = 0;
-            for (int i = from; i < from + length; i++)
-            {
-                double x = own[0][i], y = guide.Y[k + i];
-                sa += x; sg += y; saa += x * x; sgg += y * y; sag += x * y;
-            }
-            double va = saa / length - sa * sa / length / length, vg = sgg / length - sg * sg / length / length;
-            if (va < 64 && vg < 64)
-            {
-                return true;
-            }
-            return va > 1 && vg > 1 && (sag / length - sa * sg / length / length) / Math.Sqrt(va * vg) >= atLeast;
-        }
-
-        if (judgeAt >= 0)
-        {
-            return Belongs(judgeAt, 0, count, MinMatch) ? judgeAt : -1;
-        }
-
-        // Rows at the end that are not this picture are dropped, and two more with them, since
-        // the join can fall inside a pair of rows that still passes.
-        void TrimEnd(int k)
-        {
-            int pair = 2 * across, kept = count;
-            while (kept > 4 * pair && !Belongs(k, kept - pair, pair, 0.3))
-            {
-                kept -= pair;
-            }
-            if (kept < count)
-            {
-                run.Count = kept - pair;
-                run.Trace.ReachedEnd = false;
-            }
-        }
-
         var candidates = new List<(int Unit, double Fit)>();
         int coarse = Math.Max(1, count / 1500);
-        for (int k = placed; k + count <= total; k++)
+        for (int k = lower; k + count <= upper; k++)
         {
             if (k % run.Modulus == run.Residue % run.Modulus && (columns is null || columns.Contains(k % across)))
             {
@@ -577,8 +982,9 @@ public static partial class JpegInspector
         {
             return -1;
         }
-        run.Approximate = run.Modulus == 1 && (!distinct || guide.RowsPerUnitRow < 0.75);
-        TrimEnd(best.Unit);
+        // Nor can a few rows be placed to the unit: the column comes from where the rows wrap,
+        // and there are too few wraps to be sure of it.
+        run.Approximate = run.Modulus == 1 && (!distinct || guide.RowsPerUnitRow < 0.75 || count < FewRows * across);
         return best.Unit;
     }
 
@@ -619,22 +1025,63 @@ public static partial class JpegInspector
             }
         }
 
-        bool FillTo(int end)
+        // What is filled in is brought to the level of the real rows beside it. A camera's
+        // preview is rarely quite as bright as its picture, or quite the same colour, and the
+        // difference shows as a step where the two meet. Between two real stretches the
+        // correction runs from the one's to the other's.
+        var guide = plan.Preview is null ? null : Guide.Create(data, plan.Preview, picture, layout);
+        var adjust = new float[3];
+        bool FillTo(int end, float[]? above, float[]? below)
         {
+            int across = layout.UnitsAcross, firstRow = unit / across, rows = Math.Max(1, (end - 1) / across - firstRow);
             for (; unit < end; unit++)
             {
                 StartUnit();
-                if (!filler.Write(output, unit, pred)) return false;
+                float t = (float)(unit / across - firstRow) / rows;
+                for (int c = 0; c < 3; c++)
+                {
+                    adjust[c] = above is not null && below is not null ? above[c] * (1 - t) + below[c] * t : (above ?? below)?[c] ?? 0;
+                }
+                if (!filler.Write(output, unit, pred, adjust)) return false;
             }
             return true;
         }
 
-        foreach (var run in plan.Runs.Cast<Run>().OrderBy(r => r.FirstUnit))
+        // How far the real rows at one end of a stretch are from the preview there, in levels.
+        float[]? Beside(Run? run, bool end)
         {
-            if (run.FirstUnit < unit || !FillTo(run.FirstUnit))
+            int across = layout.UnitsAcross, count = Math.Min(run?.Count ?? 0, 2 * across);
+            if (run is null || guide is null || count < across / 2)
             {
                 return null;
             }
+            int from = end ? run.Count - count : 0, channels = Math.Min(3, components.Length);
+            var result = new float[3];
+            var differences = new float[count];
+            for (int c = 0; c < channels; c++)
+            {
+                float toLevels = layout.DcStep(c) / 8f;
+                var plane = c == 0 ? guide.Y : c == 1 ? guide.Cb : guide.Cr;
+                for (int i = 0; i < count; i++)
+                {
+                    int at = run.From + from + i;
+                    float own = c == 0 ? run.Trace.Luma[at] : run.Trace.Pred[at * components.Length + c];
+                    differences[i] = (own + run.Offset[c]) * toLevels - (plane[run.FirstUnit + from + i] - 128);
+                }
+                Array.Sort(differences);
+                result[c] = Math.Clamp(differences[count / 2], -MaxFillShift, MaxFillShift);
+            }
+            return result;
+        }
+
+        Run? previous = null;
+        foreach (var run in plan.Runs.Cast<Run>().OrderBy(r => r.FirstUnit))
+        {
+            if (run.FirstUnit < unit || !FillTo(run.FirstUnit, Beside(previous, end: true), Beside(run, end: false)))
+            {
+                return null;
+            }
+            previous = run;
             var trace = run.Trace;
             for (int i = 0; i < run.Count; i++, unit++)
             {
@@ -688,7 +1135,7 @@ public static partial class JpegInspector
                 pred[c] = trace.Pred[last * components.Length + c] + run.Offset[c];
             }
         }
-        if (!FillTo(layout.Total))
+        if (!FillTo(layout.Total, Beside(previous, end: true), null))
         {
             return null;
         }
@@ -921,8 +1368,8 @@ public static partial class JpegInspector
             return table;
         }
 
-        /// <summary>Writes one filled-in unit, updating the running flat values. False if the picture's tables cannot express it.</summary>
-        public bool Write(BitWriter output, int unit, int[] pred)
+        /// <summary>Writes one filled-in unit, each channel moved by <paramref name="adjust"/> levels, updating the running flat values. False if the picture's tables cannot express it.</summary>
+        public bool Write(BitWriter output, int unit, int[] pred, float[] adjust)
         {
             var layout = _layout;
             int hMax = layout.HMax, vMax = layout.VMax;
@@ -942,11 +1389,12 @@ public static partial class JpegInspector
                         Array.Clear(_quantised);
                         if (_pixels is not null && quant is not null)
                         {
+                            float shift = c < 3 ? adjust[c] : 0;
                             for (int j = 0; j < 8; j++)
                             {
                                 for (int i = 0; i < 8; i++)
                                 {
-                                    _samples[j * 8 + i] = _pixels.Sample(Math.Min(c, 2), left + (bx * 8 + i + 0.5f) * stepX, top + (by * 8 + j + 0.5f) * stepY) - 128;
+                                    _samples[j * 8 + i] = _pixels.Sample(Math.Min(c, 2), left + (bx * 8 + i + 0.5f) * stepX, top + (by * 8 + j + 0.5f) * stepY) - 128 + shift;
                                 }
                             }
                             Transform(quant);

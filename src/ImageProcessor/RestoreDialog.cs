@@ -17,6 +17,7 @@ public sealed class RestoreDialog : Form
     private readonly ComboBox _method;
     private readonly PictureBox _preview;
     private readonly Label _caption;
+    private readonly CheckBox _tint;
     private readonly Label _detail;
     private readonly CheckBox _recycle;
     private readonly Button _restore;
@@ -126,6 +127,15 @@ public sealed class RestoreDialog : Form
         split.Panel1.Controls.Add(_list);
         split.Panel2.Controls.Add(_preview);
         split.Panel2.Controls.Add(_caption);
+        _tint = new CheckBox
+        {
+            Dock = DockStyle.Bottom,
+            Height = 26,
+            Padding = new Padding(8, 0, 0, 0),
+            Text = "Tint what was filled in (orange) and what was put back after a gap (blue)",
+            Enabled = false,
+        };
+        split.Panel2.Controls.Add(_tint);
 
         Controls.Add(split);
         Controls.Add(bottom);
@@ -154,6 +164,7 @@ public sealed class RestoreDialog : Form
         };
         _list.SelectedIndexChanged += (_, _) => ShowSelected();
         _method.SelectedIndexChanged += (_, _) => MethodChosen();
+        _tint.CheckedChanged += (_, _) => LoadPreview();
         _restore.Click += (_, _) => Chosen = _list.CheckedItems.Cast<ListViewItem>()
             .Select(item => (int)item.Tag!)
             .Where(i => _chosen[i] is not null)
@@ -250,6 +261,8 @@ public sealed class RestoreDialog : Form
         }
 
         _caption.Text = "Building the restored copy...";
+        _tint.Enabled = option.Plan is not null;
+        var tinted = _tint.Checked ? option.Plan : null;
         Bitmap? bitmap = null;
         string? error = null;
         try
@@ -261,7 +274,7 @@ public sealed class RestoreDialog : Form
                 {
                     return null;
                 }
-                using var decoded = ImageDecoder.Decode(restored, PreviewMaxDimension, out _);
+                using var decoded = ImageDecoder.Decode(restored, PreviewMaxDimension, out _, mark: tinted is null ? null : picture => DamageAnalyser.Tint(picture, tinted));
                 return decoded is null ? null : ImageDecoder.ToBitmap(decoded);
             });
         }

@@ -58,17 +58,18 @@ public static class ImageDecoder
 
     /// <summary>
     /// As <see cref="Decode(string, int, out bool, CancellationToken)"/>, for an image held in
-    /// memory in a format SkiaSharp reads.
+    /// memory in a format SkiaSharp reads. <paramref name="mark"/>, if given, may draw on the
+    /// picture while it is still the way up it is stored, before it is turned upright.
     /// </summary>
-    public static SKBitmap? Decode(byte[] encoded, int maxDimension, out bool complete, CancellationToken cancellationToken = default)
+    public static SKBitmap? Decode(byte[] encoded, int maxDimension, out bool complete, CancellationToken cancellationToken = default, Action<SKBitmap>? mark = null)
     {
         complete = false;
         using var data = SKData.CreateCopy(encoded);
         using var codec = SKCodec.Create(data);
-        return codec is null ? null : DecodeWith(codec, maxDimension, codec.EncodedOrigin, out complete, cancellationToken);
+        return codec is null ? null : DecodeWith(codec, maxDimension, codec.EncodedOrigin, out complete, cancellationToken, mark);
     }
 
-    private static SKBitmap? DecodeWith(SKCodec codec, int maxDimension, SKEncodedOrigin origin, out bool complete, CancellationToken cancellationToken)
+    private static SKBitmap? DecodeWith(SKCodec codec, int maxDimension, SKEncodedOrigin origin, out bool complete, CancellationToken cancellationToken, Action<SKBitmap>? mark = null)
     {
         complete = false;
         cancellationToken.ThrowIfCancellationRequested();
@@ -123,6 +124,7 @@ public static class ImageDecoder
             cancellationToken.ThrowIfCancellationRequested();
         }
 
+        mark?.Invoke(bitmap);
         return ApplyOrientation(bitmap, origin);
     }
 

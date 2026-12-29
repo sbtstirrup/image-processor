@@ -29,8 +29,41 @@ A Windows Forms (.NET 10, Windows 10 SDK 19041 or later) desktop app for tidying
   camera records it: burst shots of a still scene hash alike but are not copies. Results are
   shown as groups in the list. The best copy in each group is highlighted and listed first,
   ranked by camera metadata intact, then pixel count, then an original-looking name (IMG_1234
-  beats "IMG_1234 (1)", "Copy of" and "-edited"), then sharpness, then file size. The Quality
-  column says why a copy lost and how far it differs from the best.
+  beats a plain name, which beats the bare number a file-recovery tool gives, which beats
+  "IMG_1234 (1)", "Copy of", "-edited" and the "_rebuilt", "_restored" and "_preview" copies
+  Restore Damaged Pictures writes), then sharpness, then file size. The Quality column says
+  why a copy lost and how far it differs from the best.
+- A closer look at every duplicate. The hashes work on a 32 x 32 grey grid, which is coarse
+  enough to pass two frames of a burst taken in the same second. So each image in a group is
+  also compared with the group's best copy on a 128 x 128 grid of brightness and colour, and
+  its label says what that found:
+  - "Exact duplicate" (the same bytes) or "Same picture, pixel for pixel" (the files differ
+    only outside the picture: metadata, or padding after the end);
+  - "Looks the same": the same picture saved again, smaller or more compressed. The average
+    difference, the worst sixteenth-by-sixteenth block and the worst single cell must all be
+    within about what JPEG quality 40 or a quarter-size copy produce, the colour must agree,
+    and the shape must be the same. A dim or flat picture is held to proportionally tighter
+    limits, down to a quarter, because two frames of a nearly black scene differ by very
+    little in absolute terms. A copy at another size is compared after a slight softening,
+    which takes out what the resizing put in;
+  - "Same camera file, damaged or repaired": the two JPEGs start with the same 64 KB of
+    compressed picture data, which two exposures never do, but do not show the same thing
+    all over;
+  - "Similar" for everything else: a crop, an edit, another frame, a raw file beside its
+    JPEG (a raw file is only ever seen through its preview). These want a person's eye.
+  Measured on 160 photographs: of 960 copies made from them 819 were recognised (118 of the
+  141 that were not are of dim or flat pictures), and of 2,240 edits (4% brighter, 6% warmer,
+  grey, 2 to 3% cropped, a caption, a small patch) none passed. Across the whole 30,000-file
+  library, 1,714 pairs of photographs taken up to ten seconds apart that the hashes would
+  pair were all told apart. A retouch smaller than about 1% of the width can slip through.
+- Matching pairs: a duplicate group of exactly two files whose lesser one can go without
+  anybody looking. That is so when the second file is the same bytes or pixels as the
+  first; when it looks the same, is no larger in pixels and is not the only one of the two
+  carrying the camera's metadata; or when it shares the first one's picture data, is named
+  as a repair ("_rebuilt", "_restored", "_preview") while the first is not, is no larger,
+  and the first passes the thorough damage check, so that the first is the undamaged
+  picture the repair approximates. Groups of three or more, and pairs that differ in any
+  other way, are never matching pairs.
 - Find similar shots (Analyse > Find Similar Shots, Ctrl+Shift+D): photos taken within 30 s of
   each other whose hashes are within 20 bits, i.e. bursts and retakes of the same scene. A
   retake where the camera moved or zoomed is a different enough picture to be left alone. The
@@ -84,16 +117,32 @@ A Windows Forms (.NET 10, Windows 10 SDK 19041 or later) desktop app for tidying
   block of more than 64 values, a marker in the middle of a block, a restart marker out of place,
   or a 512-byte sector of zeros that the picture does not read through to its end. What it finds
   joins the unreadable files, in the list and in the Unreadable tab. It reads every file whole, so
-  it is not part of Run All: a few minutes for 27,500 pictures (48 GB) the first time, and
-  remembered per file after that. On that library it found 78 damaged pictures, all of them files
-  a recovery tool had brought back, where the unreadable check had found one; none of the other
-  27,500 was flagged. Pictures stored in passes (progressive) are not checked.
+  it is not part of Run All, and is remembered per file after the first time. On a library of
+  27,658 JPEGs (48 GB) it found 78 damaged pictures this way, all of them files a recovery tool
+  had brought back, where the unreadable check had found one. Pictures stored in passes
+  (progressive) are not checked.
+  A recovered file can also hold part of another picture from the same camera, which breaks no
+  rule at all: it reads soundly and shows as a band of the wrong picture. So a picture that reads
+  soundly is also compared, in bands of four rows of blocks, with the small preview the camera
+  stored in the same file, and is faulted where it stops matching: straight after a band that
+  matches, bands that look nothing like the preview, most of the rest of the picture like that,
+  and none matching again (data from another file pushes everything after it out of place, so
+  the picture does not come back). The rule is that strict to keep sound pictures from being
+  faulted. On the same library it faults two, both really damaged, that every other check
+  passed; a looser rule faulted 23 sound ones as well (a preview with a blank part, a date
+  stamped on the picture but not its preview, fine texture that a 160 x 120 preview cannot
+  show), and comparing brightness with the preview faulted 469.
 - Restore damaged pictures (File > Restore Damaged Pictures, Ctrl+R): works out what is wrong with
   each unreadable picture and what can be got back, and shows that in a dialog with a preview of
   each restored copy; tick the ones to restore (Select all and Select none tick or untick
   the lot, as does Ctrl+A). Real picture data is copied as stored, never
   decoded and compressed again. Only the whole-frame copy fills in what is missing, and only
-  from the small preview the camera stored in the same file.
+  from the small preview the camera stored in the same file. A box under the preview tints
+  what is not simply the start of the file: orange where it was filled in, blue where real
+  picture data was put back from after a gap. While the copies are written, a window shows each
+  picture as it is done, the damaged file as a viewer draws it on the left and the restored copy
+  on the right; when all are done, Previous and Next go back through them (the latest hundred),
+  with the same tint.
   - A file that stops early, or runs on into blank or foreign data, keeps the rows of the picture
     above the fault, at full size. The picture data is copied, not decoded and compressed again,
     so nothing is lost in the saving, and the camera's metadata stays with it. Files from a
@@ -115,13 +164,26 @@ A Windows Forms (.NET 10, Windows 10 SDK 19041 or later) desktop app for tidying
     left out if no place stands out. Its brightness and colour, stored as differences from
     blocks that are gone, are set from the preview too; pictures with restart markers store
     them afresh at each marker and come back exact. A recovered file can also run on into part
-    of another picture from the same camera, which reads just as well: data that looks nothing
-    like the preview where it would go is left out. On 18 recovered files with real gaps this
-    put back 8% to 83% of the frame. Checked against the truth (60 sound photos from five
-    cameras, each damaged three ways): of 240 stretches after a gap, 206 went back exactly, 14
-    went back up to five rows of blocks out, all with a 160 x 120 preview, which cannot tell
-    one row from the next (the choice then says the position is approximate), and 20 were left
-    out. It is the first choice whenever it can be made.
+    of another picture from the same camera, or of some other file, where a gap would be. The
+    file is searched cluster by cluster after the fault for data that reads as this kind of
+    picture, and what is found is put back only where it matches the preview: in brightness
+    and in colour, more closely the shorter it is, row by row at its edges, and not across a
+    jump in level, which is where two files' data join. The sound part of a damaged picture is
+    held to the same test, and ends where it stops matching. What is filled in is brought to
+    the level of the real rows beside it, since a preview is rarely quite as bright as its
+    picture and the difference shows as a band. On 18 recovered files with real gaps this put
+    back 8% to 83% of the frame. It is the first choice whenever it can be made.
+    Checked against the truth with the test project (see Building): 59 sound photographs from
+    five cameras, each damaged eight ways on cluster boundaries, 470 damaged copies. Of 241
+    stretches of picture after a blank gap, 214 went back exactly where they belong, 16 up to
+    four rows of blocks out (all with a 160 x 120 preview, or only a few rows long; the
+    choice then says the position is approximate), 11 were left out, and none went back in the
+    wrong place unannounced. What went back was the same as the original to within 4 levels in
+    every pixel, in the typical case. With clusters of other data where the gap would be
+    (random bytes, another file's start, part of another picture, another picture's end), in
+    11 of 177 copies some of the other picture was taken for this one or the damage was
+    missed, one stretch marked approximate went back 78 rows from its place, and where the other picture is a second shot of the same scene nothing here can
+    tell them apart.
   - A file whose start is blank has lost the tables its data is read with; nothing is offered.
   Every copy is decoded completely before it is written, and is not written if that fails. Copies
   go beside the damaged files as `name_restored.jpg`, `name_rebuilt.jpg` or `name_preview.jpg` and are added to the
@@ -166,8 +228,14 @@ A Windows Forms (.NET 10, Windows 10 SDK 19041 or later) desktop app for tidying
   changing it under Analyse > Blur Threshold adds or removes thumbnails.
 - Duplicates tab: the same thumbnail view with one section per duplicate group. The best copy
   comes first with a green frame; each label says how the file relates to it (exact duplicate,
-  similar, mirrored) and gives its relative path. Duplicate videos show their middle frame. F10,
-  F11, F12 and Shift+Delete work on the selected thumbnail's group.
+  looks the same, similar, mirrored) and gives its relative path. Duplicate videos show their
+  middle frame. F10, F11, F12 and Shift+Delete work on the selected thumbnail's group.
+- Matching Pairs tab: only the matching pairs, one section each, headed by why the pair is one.
+  The file that stays has the green frame and is labelled "Keep", the other "Lesser", both
+  with their size in pixels and bytes. Repaired copies come first, then the pairs that look
+  the same, then the identical ones, so the pairs worth a glance are at the top. File > Move
+  Lesser Copy of Each Matching Pair to Recycle Bin clears the tab in one go; F9 to F12 work
+  on a selected pair as in the Duplicates tab.
 - Similar Shots tab: the same thumbnail view with one section per similar-shot group, so a burst
   can be compared side by side. The sharpest of each group comes first with a green frame. With
   one thumbnail selected, F10 keeps only that one of its group, F12 keeps the whole group and
@@ -181,7 +249,7 @@ A Windows Forms (.NET 10, Windows 10 SDK 19041 or later) desktop app for tidying
 - Orphaned Clips tab: the same view for short clips with no photo, in two sections: Live Photo
   clips confirmed by their metadata, and clips that may be ordinary videos and want a look before
   they go.
-- In the Duplicates, Similar Shots and Cropped Copies tabs, Ctrl+Shift+A (File > Select All But
+- In the Duplicates, Matching Pairs, Similar Shots and Cropped Copies tabs, Ctrl+Shift+A (File > Select All But
   Best of Each Group) selects every thumbnail except the green-framed best copy, sharpest shot
   or original of each group, so Delete clears the rest in one go after the usual confirmation.
 - Compare view (F9, or File > Compare Group Side by Side): opens the selected file's duplicate,
@@ -207,7 +275,9 @@ A Windows Forms (.NET 10, Windows 10 SDK 19041 or later) desktop app for tidying
   removes the cropped-copy check's own file.
 - "Show only flagged" hides files with no issue once an analysis has run.
 - Bulk removal from the File menu, each after a confirmation showing count and size: Move Duplicate
-  Copies (every non-best member of every group), Move Live Photo Clips (clips whose photo is still
+  Copies (every non-best member of every group; the confirmation says how many of them do not
+  look the same as the copy being kept), Move Lesser Copy of Each Matching Pair (the second
+  file of every matching pair and nothing else, with a count of each kind of pair), Move Live Photo Clips (clips whose photo is still
   present), Move Orphaned Live Photo Clips (only those confirmed by their metadata; the
   may-be-videos are left for the Orphaned Clips tab), Move HEIC Files That Have a JPEG (a HEIC
   with a JPEG of the same name beside it or, once Find Duplicates has run, a JPEG in its
@@ -260,6 +330,30 @@ dotnet build
 dotnet run --project src/ImageProcessor
 ```
 
+The rebuilding of damaged pictures is tested against the truth by a console project. Give it
+folders of sound photographs: it damages a copy of each in memory in every way it knows (the
+folders are only read), rebuilds it, and compares the result with the original, unit by unit
+and pixel by pixel. It exits with 1 if anything happened that must never happen: damage not
+noticed, a rebuilt file that does not read, a sound part that changed, or real picture data put
+back in the wrong place without saying the position is approximate.
+
+```
+dotnet run -c Release --project tests/ImageProcessor.GroundTruth -- "C:\Photos\2018" --take 60
+```
+
+`--take N` uses the first N sound photographs, `--only text` the kinds of damage whose name
+contains the text, and `--save folder` keeps the rebuilt copies to look at.
+
+With `--copies` the same project measures the duplicate check's closer look instead. From each
+photograph it makes copies (saved again at three qualities, half and quarter size, PNG) and
+edits (brighter, warmer, grey, cropped, captioned, patched), all in memory, and it searches
+all the photographs given for neighbours in time that the hashes would pair. It reports how
+many copies were recognised and exits with 1 if any edit or neighbour passed as a copy.
+
+```
+dotnet run -c Release --project tests/ImageProcessor.GroundTruth -- "C:\Photos\2018" --take 40 --copies
+```
+
 Pass a folder path as the first argument to open it on startup:
 
 ```
@@ -282,7 +376,8 @@ dotnet run --project src/ImageProcessor -- "C:\Photos"
 - `src/ImageProcessor/Analysis/ImageSignature.cs` - dHash + DCT pHash under all eight rotations/mirrors, and their comparison
 - `src/ImageProcessor/Analysis/VideoSignature.cs` - a video's length and the perceptual hashes of three of its frames, for near-duplicate matching
 - `src/ImageProcessor/Analysis/ImageQuality.cs` - EXIF, resolution, name, sharpness and size ranking used to pick the best copy
-- `src/ImageProcessor/Analysis/DuplicateFinder.cs` - parallel hashing, capture-time veto, union-find grouping, quality ranking, `DuplicateReport` model
+- `src/ImageProcessor/Analysis/DuplicateFinder.cs` - parallel hashing, capture-time veto, union-find grouping, quality ranking, matching pairs, `DuplicateReport` model
+- `src/ImageProcessor/Analysis/CopyComparer.cs` - the closer look at two pictures the hashes call alike: a 128 x 128 brightness and colour grid, its difference measures and limits, and shared JPEG picture data
 - `src/ImageProcessor/Analysis/SimilarShotFinder.cs` - burst/retake grouping by capture time and hash distance, with shared spots where the time cannot be trusted, `SimilarShotReport` model
 - `src/ImageProcessor/Analysis/CroppedCopyFinder.cs` - cropped-copy search across the library and its checks, `CroppedCopyReport` model
 - `src/ImageProcessor/Analysis/CropFeatures.cs` - corner spots with 128-bit fingerprints, found at several sizes of a picture
@@ -296,6 +391,8 @@ dotnet run --project src/ImageProcessor -- "C:\Photos"
 - `src/ImageProcessor/Imaging/JpegInspector.Rebuild.cs` - the whole frame of a damaged JPEG: finds the picture data after a gap, places it, and fills the rest from the preview
 - `src/ImageProcessor/Analysis/DamageAnalyser.cs` - what is wrong with a damaged picture, the ways of restoring it, and the thorough check for hidden damage
 - `src/ImageProcessor/RestoreDialog.cs` - choosing which damaged pictures to restore and how, with a preview of each
+- `src/ImageProcessor/RestoreProgressDialog.cs` - the damaged file and its restored copy side by side, as each picture is restored
+- `tests/ImageProcessor.GroundTruth` - damages sound photographs in known ways and measures what a rebuild gets back; with `--copies`, measures the duplicate check's closer look on copies, edits and neighbours in time
 - `src/ImageProcessor/Analysis/DateChecker.cs` - capture-date check: missing, inferred, implausible and misfiled dates, `DateReport` model
 - `src/ImageProcessor/Analysis/LivePhotoDetector.cs` - Live Photo companion clip matching by content identifier, name, duration and Takeout sidecars
 - `src/ImageProcessor/Analysis/LivePhotoIdentifier.cs` - reads the content identifier from a clip's QuickTime metadata and a still's Apple MakerNote

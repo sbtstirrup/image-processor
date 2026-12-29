@@ -2,4 +2,7 @@
   <Folder Name="/src/">
     <Project Path="src/ImageProcessor/ImageProcessor.csproj" />
   </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/ImageProcessor.GroundTruth/ImageProcessor.GroundTruth.csproj" />
+  </Folder>
 </Solution>
