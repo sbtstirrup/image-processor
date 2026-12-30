@@ -189,12 +189,28 @@ public partial class MainForm : Form
         AddGalleryTab(similarShotsTabPage, "Similar Shots", "similar shot", new Size(400, 400),
             () => _similarShots?.Groups.SelectMany(g => g.Files).ToList(),
             file => _similarShots?.Matches.TryGetValue(file, out var match) == true
-                ? $"{Path.GetFileName(file.Path)}  ({(match.IsSharpest ? "sharpest, " : "sharpness ")}{match.Sharpness:0})"
+                ? $"{Path.GetFileName(file.Path)}  ({(match.IsSharpest ? "sharpest, " : "sharpness ")}{match.Sharpness:0}{(match.Look is { } look ? $"; {look.Describe()}" : "")})"
                 : Path.GetFileName(file.Path),
             group: file =>
             {
                 var g = _similarShots!.Matches[file].Group;
-                return ($"{g.Id}", $"Similar shots {g.Id}: {g.Files.Count} {g.DescribeSpan()}");
+                return ($"{g.Id}", $"Similar shots {g.Id}: {g.Files.Count} {g.DescribeSpan()}{(g.Matching ? " (matching)" : "")}");
+            },
+            highlight: file => _similarShots?.Matches.TryGetValue(file, out var match) == true && match.IsSharpest);
+
+        // The groups that need no judging: every other shot shows the same as the sharpest,
+        // which is marked and is the one that stays. The label says what the closer look measured.
+        AddGalleryTab(matchingShotsTabPage, "Matching Shots", "matching shot", new Size(400, 400),
+            () => _similarShots?.Groups.Where(g => g.Matching).SelectMany(g => g.Files).ToList(),
+            file => _similarShots?.Matches.TryGetValue(file, out var match) == true
+                ? match.IsSharpest
+                    ? $"Keep: {Path.GetFileName(file.Path)}  (sharpness {match.Sharpness:0})"
+                    : $"Same shot: {Path.GetFileName(file.Path)}  (sharpness {match.Sharpness:0}{(match.Look?.Detail() is { Length: > 0 } detail ? $"; {detail}" : "")})"
+                : Path.GetFileName(file.Path),
+            group: file =>
+            {
+                var g = _similarShots!.Matches[file].Group;
+                return ($"{g.Id}", $"Matching shots {g.Id}: {g.Files.Count} {g.DescribeSpan()}");
             },
             highlight: file => _similarShots?.Matches.TryGetValue(file, out var match) == true && match.IsSharpest);
 
@@ -838,6 +854,11 @@ public partial class MainForm : Form
         var text = report.Groups.Count == 0
             ? $"No similar shots among {report.FilesAnalysed:N0} image(s)."
             : $"{report.Groups.Count:N0} group(s) of similar shots covering {report.Matches.Count:N0} file(s); the sharpest of each is highlighted, the other {report.Alternates.Count():N0} are yours to judge.";
+        int matching = report.Groups.Count(g => g.Matching);
+        if (matching > 0)
+        {
+            text += $" In {matching:N0} of the groups every shot shows the same as the sharpest, so that one can be kept without a look (Matching Shots tab).";
+        }
         if (report.FilesUndated > 0)
         {
             text += $" {report.FilesUndated:N0} image(s) have no capture time and were compared only within their own folder.";
@@ -1417,6 +1438,10 @@ public partial class MainForm : Form
     private (IReadOnlyList<ImageFile> Files, string What, string GroupName, TabPage Page)? GroupOf(ImageFile file)
     {
         var active = ActiveGalleryTab?.Page;
+        if (active == matchingShotsTabPage)
+        {
+            active = similarShotsTabPage; // the same groups, fewer of them
+        }
         if (active != similarShotsTabPage && active != croppedTabPage && _duplicates?.Matches.TryGetValue(file, out var duplicate) == true)
         {
             return (duplicate.Group.Files.ToList(), "copies", $"duplicate group {duplicate.Group.Id}", duplicatesTabPage);
@@ -1477,8 +1502,27 @@ public partial class MainForm : Form
         _previewCts?.Cancel();
         ClearPreview();
 
+        var (moved, failed, bytes) = await RecycleAsync(files, what, token);
+
+        EndOperation(cts);
+        RefreshList();
+        statusLabel.Text = $"Moved {moved:N0} {what} ({FormatSize(bytes)}) to the Recycle Bin."
+            + (failed > 0 ? $" {failed:N0} could not be moved." : "")
+            + (token.IsCancellationRequested ? " Cancelled before finishing." : "")
+            + $" {DescribeSavings(prefix: "Remaining potential savings")}";
+        return true;
+    }
+
+    /// <summary>
+    /// Moves <paramref name="files"/> to the Recycle Bin one by one, keeping the file list and
+    /// every analysis result in step, until done or cancelled. The caller owns the operation.
+    /// </summary>
+    private async Task<(int Moved, int Failed, long Bytes)> RecycleAsync(IReadOnlyList<ImageFile> files, string what, CancellationToken token)
+    {
         int moved = 0, failed = 0;
         long bytes = 0;
+        progressBar.Maximum = files.Count;
+        progressBar.Value = 0;
         foreach (var file in files)
         {
             if (token.IsCancellationRequested)
@@ -1502,14 +1546,62 @@ public partial class MainForm : Form
             progressBar.Value = moved + failed;
             statusLabel.Text = $"Moving {what} to the Recycle Bin... {moved + failed:N0} of {files.Count:N0}";
         }
+        return (moved, failed, bytes);
+    }
 
-        EndOperation(cts);
-        RefreshList();
-        statusLabel.Text = $"Moved {moved:N0} {what} ({FormatSize(bytes)}) to the Recycle Bin."
-            + (failed > 0 ? $" {failed:N0} could not be moved." : "")
-            + (token.IsCancellationRequested ? " Cancelled before finishing." : "")
-            + $" {DescribeSavings(prefix: "Remaining potential savings")}";
-        return true;
+    /// <summary>
+    /// Keeps the sharpest shot of every matching group (see <see cref="SimilarShotGroup.Matching"/>)
+    /// by moving it to the upload folder, and moves the other shots of those groups to the
+    /// Recycle Bin, after one confirmation that shows both.
+    /// </summary>
+    private async void KeepMatchingShotsMenuItem_Click(object? sender, EventArgs e)
+    {
+        var matching = _similarShots?.Groups.Where(g => g.Matching).ToList() ?? [];
+        if (matching.Count == 0)
+        {
+            statusLabel.Text = "No similar-shot group has every shot the same as its sharpest.";
+            return;
+        }
+        await MoveToUploadAsync(matching.Select(g => g.Sharpest).ToList(), matching);
+    }
+
+    /// <summary>
+    /// The second half of keeping the sharpest of each matching group: the other shots go to
+    /// the Recycle Bin, for the groups whose sharpest shot is among <paramref name="arrived"/>
+    /// in the upload folder. Returns what to add to the status line.
+    /// </summary>
+    private async Task<string> RecycleOtherShotsAsync(IReadOnlyList<SimilarShotGroup> matching, HashSet<ImageFile> arrived, bool cancelled)
+    {
+        var listed = _files.ToHashSet();
+        var others = matching.Where(g => arrived.Contains(g.Sharpest)).SelectMany(g => g.Others).Where(listed.Contains).ToList();
+        int heldBack = matching.Count(g => !arrived.Contains(g.Sharpest));
+        string text = "";
+        if (cancelled)
+        {
+            // Told to stop, so nothing more is touched.
+            return others.Count > 0 ? $" The other {others.Count:N0} shot(s) of the groups already dealt with were left where they are." : "";
+        }
+
+        var going = others.ToHashSet();
+        var clips = _livePhotos?.Clips.Count(kv => kv.Value.Photo is { } photo && going.Contains(photo)) ?? 0;
+        if (others.Count > 0)
+        {
+            var cts = new CancellationTokenSource();
+            _operationCts = cts;
+            BeginOperation(determinate: true);
+            var (moved, failed, bytes) = await RecycleAsync(others, "the other shots", cts.Token);
+            EndOperation(cts);
+            RefreshList();
+            text += $" Moved the other {moved:N0} shot(s) of those groups ({FormatSize(bytes)}) to the Recycle Bin.";
+            if (failed > 0) text += $" {failed:N0} could not be moved there.";
+            if (cts.IsCancellationRequested) text += $" Cancelled with {others.Count - moved - failed:N0} still to go.";
+            if (clips > 0) text += $" {clips:N0} Live Photo clip(s) belonged to them and are now without a photo.";
+        }
+        if (heldBack > 0)
+        {
+            text += $" {heldBack:N0} group(s) were left whole because the sharpest shot did not move.";
+        }
+        return text;
     }
 
     private async void MoveToUploadMenuItem_Click(object? sender, EventArgs e) => await MoveToUploadAsync(null);
@@ -1538,7 +1630,7 @@ public partial class MainForm : Form
     /// Year\Month folders under the upload folder, after showing where the files will go.
     /// Returns false when nothing was attempted.
     /// </summary>
-    private async Task<bool> MoveToUploadAsync(IReadOnlyList<ImageFile>? selected)
+    private async Task<bool> MoveToUploadAsync(IReadOnlyList<ImageFile>? selected, IReadOnlyList<SimilarShotGroup>? matching = null)
     {
         if (IsBusy || _runningAll || _files.Count == 0)
         {
@@ -1591,7 +1683,16 @@ public partial class MainForm : Form
         }
 
         // Phase 2: confirm destination.
-        using var dialog = new OrganiseDialog(plan, _settings.UploadFolder, IsFlagged, FormatSize, selection: selected is not null, clips);
+        // What goes to the Recycle Bin afterwards is worked out now: a group is taken apart as its sharpest shot leaves the list.
+        var others = matching?.SelectMany(g => g.Others).ToList() ?? [];
+        using var dialog = matching is null
+            ? new OrganiseDialog(plan, _settings.UploadFolder, IsFlagged, FormatSize, selection: selected is not null, clips)
+            : new OrganiseDialog(plan, _settings.UploadFolder, IsFlagged, FormatSize, selection: true, clips,
+                title: "Keep the Sharpest of Each Matching Group",
+                subject: $"the sharpest shot of each of the {matching.Count:N0} matching group(s)",
+                afterwards: $"Then the other {others.Count:N0} shot(s) of those groups ({FormatSize(others.Sum(f => f.Length))}) go to the Recycle Bin: "
+                    + "each shows the same as the one kept (the Matching Shots tab has them side by side). "
+                    + "A group whose sharpest shot cannot be moved is left whole.");
         if (dialog.ShowDialog(this) != DialogResult.OK)
         {
             statusLabel.Text = "Move cancelled.";
@@ -1623,10 +1724,11 @@ public partial class MainForm : Form
             statusLabel.Text = $"Moving files to {root}... {p.Completed:N0} of {p.Total:N0}";
         });
 
+        var arrived = new HashSet<ImageFile>();
         OrganiseResult result;
         try
         {
-            result = await PhotoOrganiser.ExecuteAsync(plan, root, moved => { _files.Remove(moved); RemoveFromReports(moved); }, moveProgress, cts.Token);
+            result = await PhotoOrganiser.ExecuteAsync(plan, root, moved => { arrived.Add(moved); _files.Remove(moved); RemoveFromReports(moved); }, moveProgress, cts.Token);
         }
         catch (Exception ex)
         {
@@ -1646,6 +1748,10 @@ public partial class MainForm : Form
         if (result.AlreadyInPlace > 0) text += $" {result.AlreadyInPlace:N0} were already in place.";
         if (result.Failures.Count > 0) text += $" {result.Failures.Count:N0} could not be moved (first: {result.Failures[0].File.RelativePath}: {result.Failures[0].Error}).";
         if (result.Cancelled) text += " Cancelled before finishing.";
+        if (matching is not null)
+        {
+            text += await RecycleOtherShotsAsync(matching, arrived, result.Cancelled);
+        }
         if (selected is not null) text += $" {_files.Count:N0} file(s) remaining.";
         statusLabel.Text = text;
         return true;
@@ -1936,7 +2042,7 @@ var text = $"{report.Groups.Count:N0} duplicate group(s) covering {report.Matche
         {
             foreach (var group in similarShots.Groups)
             {
-                var listGroup = new ListViewGroup($"Similar shots {group.Id}: {group.Files.Count} {group.DescribeSpan()}");
+                var listGroup = new ListViewGroup($"Similar shots {group.Id}: {group.Files.Count} {group.DescribeSpan()}{(group.Matching ? " (matching)" : "")}");
                 imageListView.Groups.Add(listGroup);
 
                 foreach (var file in group.Files)
@@ -1946,7 +2052,8 @@ var text = $"{report.Groups.Count:N0} duplicate group(s) covering {report.Matche
                     var issues = CommonIssues(file, out bool blurry, out bool screenshot, out bool unreadable);
                     issues.Insert(0, match.Describe());
 
-                    var item = CreateItem(file, issues, match.Sharpness, match.IsSharpest ? null : $"differs by {match.Distance} of 64 bits");
+                    var item = CreateItem(file, issues, match.Sharpness, match.IsSharpest ? null
+                        : $"differs by {match.Distance} of 64 bits{(match.Look is { } look ? $", {look.Describe()}" : "")}");
                     item.Group = listGroup;
                     Style(item, best: match.IsSharpest, blurry, screenshot, unreadable, livePhoto: false, similarShot: !match.IsSharpest);
                     items.Add(item);
@@ -2134,6 +2241,7 @@ var text = $"{report.Groups.Count:N0} duplicate group(s) covering {report.Matche
         deleteHeicMenuItem.Enabled = !busy && _files.Any(IsHeic);
         deleteHeicWithJpegMenuItem.Enabled = !busy && _files.Any(IsHeic) && HeicWithJpeg().Count > 0;
         moveToUploadMenuItem.Enabled = !busy && _files.Count > 0;
+        keepMatchingShotsMenuItem.Enabled = !busy && _similarShots?.Groups.Any(g => g.Matching) == true;
         // Delete, the move of the selection and the group commands follow the visible tab.
         var galleryTab = ActiveGalleryTab;
         bool anySelected = galleryTab is not null ? galleryTab.Gallery.SelectedItems.Count > 0 : imageListView.SelectedItems.Count > 0;

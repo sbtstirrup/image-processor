@@ -68,7 +68,8 @@ A Windows Forms (.NET 10, Windows 10 SDK 19041 or later) desktop app for tidying
   each other whose hashes are within 20 bits, i.e. bursts and retakes of the same scene. A
   retake where the camera moved or zoomed is a different enough picture to be left alone. The
   sharpest of each group is highlighted; the rest are tinted purple and left for you to judge,
-  so no bulk action removes them. Right-click "Keep this" works on these groups too. Duplicate
+  so no bulk action removes them unless the closer look below finds them the same. Right-click
+  "Keep this" works on these groups too. Duplicate
   copies are left out so a group never repeats what the duplicate check found. Two cases where
   the capture time cannot vouch for a pair also need the two pictures to show the same
   recognisable spots in the same arrangement (the corner fingerprints of the cropped-copy
@@ -77,6 +78,38 @@ A Windows Forms (.NET 10, Windows 10 SDK 19041 or later) desktop app for tidying
   - pictures from a moment that more than 100 pictures claim to share within 30 s. Those
     times were stamped in bulk by some tool, not by a camera, and the hash alone would chain
     unrelated pictures together (1,281 recovered files in one group, in the test library).
+  Each shot in a group is then compared with the sharpest more closely, to say whether it shows
+  anything the sharpest does not. The list and the Similar Shots tab give the answer for every
+  shot: "same shot", or what keeps it from being one ("something moved", "a face changed",
+  "framed differently", "lit differently", "too plain to compare", "another size or shape").
+  A shot is the same when all of this holds:
+  - the two are the same shape and the other has no more than a tenth more pixels;
+  - laid over each other where they fit best, the frame has moved by no more than 5% of its
+    width or height, and the brightness differs by no more than 8 levels of 255;
+  - the frame is cut into 16 x 16 parts and each part with something in it is looked for in
+    the other shot within a little over 1% of where it should be. No more than two parts (under
+    1% of the picture) may show something else: enough for somebody walking past far off, not
+    for a hand or a head that moved. At least an eighth of the parts must have something in
+    them, so two black frames are not called the same;
+  - every face Windows' face detector finds in either shot is compared again on its own, from
+    a larger decode, cut into 8 x 8 parts. This is what sees a blink or a changed mouth, which
+    is far too small to show in the whole frame. And where a face was found, no part of the
+    frame at all may show something else, because the detector misses faces that are turned,
+    tilted or half hidden, and one it misses in both shots is only seen by the frame.
+  A group in which every other shot is the same as the sharpest is a matching group, and the
+  only kind a bulk command acts on (see the Matching Shots tab). The check is strict on
+  purpose, since what it passes can go unseen. In three years of the test library (8,074
+  files, 442 groups of similar shots) it found 47 matching groups, about one in ten: most
+  bursts of people really are different moments. Made from 200 photographs, none of 1,034
+  changed takes passed (the frame moved by a tenth, zoomed, mirrored, much brighter, something
+  a fifth of the width put in, a face covered across the eyes), and 975 of 1,080 unchanged
+  retakes did (saved again, moved by up to 3%, a touch brighter or softer). What it cannot
+  see: a change of expression on a face the detector did not find in either shot, and anything
+  smaller than about 1% of a picture with no face in it. Of the faces looked at by eye in the
+  test library, the twelve that had blinked or changed expression were all refused, and four in ten
+  of those holding the same expression were refused with them. The check added 12 s to a year
+  of 2,671 files with 377 shots to compare, and its answers are stored with
+  the other measurements. If Windows offers no face detector, nothing is called the same.
 - Find cropped copies (Analyse > Find Cropped Copies, Ctrl+Shift+C): pictures that are a part of
   another picture, whether or not the crop was resized or re-saved afterwards. A hash of the
   whole picture does not survive a crop, so this works from recognisable spots: corners found
@@ -280,7 +313,19 @@ A Windows Forms (.NET 10, Windows 10 SDK 19041 or later) desktop app for tidying
 - Similar Shots tab: the same thumbnail view with one section per similar-shot group, so a burst
   can be compared side by side. The sharpest of each group comes first with a green frame. With
   one thumbnail selected, F10 keeps only that one of its group, F12 keeps the whole group and
-  Shift+Delete removes the whole group, as in the Files tab.
+  Shift+Delete removes the whole group, as in the Files tab. Each label says what the closer
+  look made of the shot, and a matching group says so in its heading.
+- Matching Shots tab: only the similar-shot groups in which every other shot is the same as
+  the sharpest, one section each. The sharpest has the green frame and is labelled "Keep"; the
+  others are labelled "Same shot" with what was measured (how far the frame moved, how many
+  faces were compared). File > Move Sharpest of Each Matching Group to Upload Folder, Rest to
+  Recycle Bin deals with all of them at once: the usual move dialog shows where the sharpest
+  shots will be filed and how many other shots (and how many megabytes) then go to the Recycle
+  Bin, and nothing happens until Move is pressed. A group whose sharpest shot could not be
+  moved is left whole, and cancelling part way leaves the remaining shots where they are. F9
+  to F12 and Shift+Delete work on a selected thumbnail's group as in the Similar Shots tab:
+  F11 on a lesser shot takes it out and leaves the rest matching, while keeping or removing the
+  sharpest dissolves the match, since the others were only ever compared with it.
 - Cropped Copies tab: one section per original, which comes first with a green frame, followed
   by its crops from the widest to the tightest; each crop's label says how much of the original
   it shows. F9, F10, F11, F12 and Shift+Delete work on the selected thumbnail's group here too.
@@ -290,7 +335,7 @@ A Windows Forms (.NET 10, Windows 10 SDK 19041 or later) desktop app for tidying
 - Orphaned Clips tab: the same view for short clips with no photo, in two sections: Live Photo
   clips confirmed by their metadata, and clips that may be ordinary videos and want a look before
   they go.
-- In the Duplicates, Matching Pairs, Similar Shots and Cropped Copies tabs, Ctrl+Shift+A (File > Select All But
+- In the Duplicates, Matching Pairs, Similar Shots, Matching Shots and Cropped Copies tabs, Ctrl+Shift+A (File > Select All But
   Best of Each Group) selects every thumbnail except the green-framed best copy, sharpest shot
   or original of each group, so Delete clears the rest in one go after the usual confirmation.
 - Compare view (F9, or File > Compare Group Side by Side): opens the selected file's duplicate,
@@ -435,6 +480,20 @@ not selected, did not arrive whole, or left its sidecar behind. The folder is re
 dotnet run -c Release --project tests/ImageProcessor.GroundTruth -- "C:\Photos\2018" --take 24 --filing
 ```
 
+With `--shots` the same project measures the similar-shot check's closer look instead. From
+the middle of each photograph it makes second takes that should pass (saved again, the frame
+moved by 1% and 3%, three levels brighter, softer, and all three together) and takes that must
+not (the frame moved by 10%, zoomed in by a tenth, mirrored, 30 levels brighter, a chequered
+patch a fifth of the width put in, and every face found covered across the eyes), plus one
+that marks the limit (a patch a twentieth of the width, which is allowed through where there
+is no face). It also runs the similar-shot check over all the photographs given and counts
+what the closer look made of the groups. It exits with 1 if a changed take passed. Nothing is
+written.
+
+```
+dotnet run -c Release --project tests/ImageProcessor.GroundTruth -- "C:\Photos\2018\03" --take 40 --shots
+```
+
 Pass a folder path as the first argument to open it on startup:
 
 ```
@@ -459,7 +518,9 @@ dotnet run --project src/ImageProcessor -- "C:\Photos"
 - `src/ImageProcessor/Analysis/ImageQuality.cs` - EXIF, resolution, name, sharpness and size ranking used to pick the best copy
 - `src/ImageProcessor/Analysis/DuplicateFinder.cs` - parallel hashing, capture-time veto, union-find grouping, quality ranking, matching pairs, `DuplicateReport` model
 - `src/ImageProcessor/Analysis/CopyComparer.cs` - the closer look at two pictures the hashes call alike: a 128 x 128 brightness and colour grid, its difference measures and limits, and shared JPEG picture data
-- `src/ImageProcessor/Analysis/SimilarShotFinder.cs` - burst/retake grouping by capture time and hash distance, with shared spots where the time cannot be trusted, `SimilarShotReport` model
+- `src/ImageProcessor/Analysis/SimilarShotFinder.cs` - burst/retake grouping by capture time and hash distance, with shared spots where the time cannot be trusted, the closer look at each shot, `SimilarShotReport` model
+- `src/ImageProcessor/Analysis/ShotComparer.cs` - the closer look at a shot and the sharpest of its group: a 256 x 256 brightness grid slid to where the two fit, likeness part by part, the limits, and each face compared on its own
+- `src/ImageProcessor/Imaging/FaceFinder.cs` - where the faces are in a picture, from the face detector built into Windows
 - `src/ImageProcessor/Analysis/CroppedCopyFinder.cs` - cropped-copy search across the library and its checks, `CroppedCopyReport` model
 - `src/ImageProcessor/Analysis/CropFeatures.cs` - corner spots with 128-bit fingerprints, found at several sizes of a picture
 - `src/ImageProcessor/Analysis/CropMatcher.cs` - where one picture sits inside another, from their spots, and how well the pixels agree there
@@ -474,7 +535,7 @@ dotnet run --project src/ImageProcessor -- "C:\Photos"
 - `src/ImageProcessor/Analysis/DamageAnalyser.cs` - what is wrong with a damaged picture, the ways of restoring it, and the thorough check for hidden damage
 - `src/ImageProcessor/RestoreDialog.cs` - choosing which damaged pictures to restore and how, with a preview of each
 - `src/ImageProcessor/RestoreProgressDialog.cs` - the damaged file and its restored copy side by side, as each picture is restored
-- `tests/ImageProcessor.GroundTruth` - damages sound photographs in known ways and measures what a rebuild gets back; with `--copies`, measures the duplicate check's closer look on copies, edits and neighbours in time; with `--blur`, measures the blur check on pictures blurred in known ways; with `--filing`, measures the move of a selection to the upload folder in a folder made for it
+- `tests/ImageProcessor.GroundTruth` - damages sound photographs in known ways and measures what a rebuild gets back; with `--copies`, measures the duplicate check's closer look on copies, edits and neighbours in time; with `--shots`, measures the similar-shot check's closer look on retakes and changed takes; with `--blur`, measures the blur check on pictures blurred in known ways; with `--filing`, measures the move of a selection to the upload folder in a folder made for it
 - `src/ImageProcessor/Analysis/DateChecker.cs` - capture-date check: missing, inferred, implausible and misfiled dates, `DateReport` model
 - `src/ImageProcessor/Analysis/LivePhotoDetector.cs` - Live Photo companion clip matching by content identifier, name, duration and Takeout sidecars
 - `src/ImageProcessor/Analysis/LivePhotoIdentifier.cs` - reads the content identifier from a clip's QuickTime metadata and a still's Apple MakerNote

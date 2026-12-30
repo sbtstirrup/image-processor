@@ -30,6 +30,7 @@ public sealed class AnalysisCache
     public const string LivePhotoClip = "livePhotoClip.1";
     public const string PhotoIdentifier = "photoIdentifier.1";
     public const string JpegData = "jpegData.2";
+    public const string ShotLook = "shotLook.1";
 
     private static readonly string DefaultPath = System.IO.Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
@@ -106,7 +107,27 @@ public sealed class AnalysisCache
     }
 
     /// <summary>
-    /// As <see cref="GetOrCompute{T}"/>. A result that <paramref name="store"/> rejects is
+    /// As <see cref="GetOrCompute{T}(ImageFile, string, Func{T})"/>, for a measurement that
+    /// depends on something besides the file itself. What is stored is only used if
+    /// <paramref name="usable"/> accepts it; a result that <paramref name="store"/> rejects is
+    /// returned but not kept.
+    /// </summary>
+    public T GetOrCompute<T>(ImageFile file, string kind, Func<T, bool> usable, Func<T> compute, Func<T, bool>? store = null)
+    {
+        if (TryGet<T>(file, kind, out var cached) && cached is not null && usable(cached))
+        {
+            return cached;
+        }
+        var value = compute();
+        if (store is null || store(value))
+        {
+            Set(file, kind, value);
+        }
+        return value;
+    }
+
+    /// <summary>
+    /// As <see cref="GetOrCompute{T}(ImageFile, string, Func{T})"/>. A result that <paramref name="store"/> rejects is
     /// returned but not kept, for answers that may differ next time (a file that was locked).
     /// </summary>
     public async Task<T> GetOrComputeAsync<T>(ImageFile file, string kind, Func<Task<T>> compute, Func<T, bool>? store = null)

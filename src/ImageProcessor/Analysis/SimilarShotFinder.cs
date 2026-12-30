@@ -7,15 +7,20 @@ namespace ImageProcessor.Analysis;
 /// <summary>
 /// Photos of the same scene taken moments apart: a burst, or several tries at one
 /// shot. <see cref="Files"/> is ordered sharpest first. These are not copies, so
-/// nothing is removed automatically; the group is there to be reviewed.
+/// the group is there to be reviewed, unless it is <see cref="Matching"/>: every other
+/// shot in it shows the same thing as the sharpest (see <see cref="ShotComparer"/>), so the
+/// sharpest can be kept and the rest let go unseen.
 /// <see cref="Span"/> is the time from the first shot to the last, or null for a
 /// group of pictures that record no capture time.
 /// </summary>
-public sealed record SimilarShotGroup(int Id, IReadOnlyList<ImageFile> Files, TimeSpan? Span)
+public sealed record SimilarShotGroup(int Id, IReadOnlyList<ImageFile> Files, TimeSpan? Span, bool Matching = false)
 {
     public ImageFile Sharpest => Files[0];
 
     public string DescribeSpan() => Span is { } span ? $"taken within {SimilarShotMatch.Duration(span)}" : "with no capture time";
+
+    /// <summary>The shots that give way to the sharpest.</summary>
+    public IEnumerable<ImageFile> Others => Files.Skip(1);
 }
 
 /// <summary>
@@ -23,14 +28,15 @@ public sealed record SimilarShotGroup(int Id, IReadOnlyList<ImageFile> Files, Ti
 /// to the sharpest shot, null when the pictures record none; <see cref="Distance"/>
 /// is its hash distance from it.
 /// </summary>
-public sealed record SimilarShotMatch(SimilarShotGroup Group, bool IsSharpest, double Sharpness, TimeSpan? Offset, int Distance)
+public sealed record SimilarShotMatch(SimilarShotGroup Group, bool IsSharpest, double Sharpness, TimeSpan? Offset, int Distance, ShotVerdict? Look = null)
 {
     public string Describe()
     {
         if (IsSharpest) return "Sharpest of similar shots";
-        if (Offset is not { } offset) return "Similar shot";
+        string kind = Look?.Same == true ? "Same shot" : "Similar shot";
+        if (Offset is not { } offset) return kind;
         string when = offset == TimeSpan.Zero ? "same moment" : $"{(offset > TimeSpan.Zero ? "+" : "-")}{Duration(offset.Duration())}";
-        return $"Similar shot ({when})";
+        return $"{kind} ({when})";
     }
 
     /// <summary>A length of time as "12.5 s" or "4 min 5 s".</summary>
@@ -77,13 +83,23 @@ public sealed record SimilarShotReport(
             }
 
             // Members are already in sharpness order, so the first survivor is the new sharpest.
+            // The closer look was at each shot against the sharpest. If that is the one that
+            // went, the rest were never compared with each other, and nothing is known.
+            bool sharpestGone = group.Sharpest == file;
             var sharpestOffset = matches[remaining[0]].Offset;
-            var newGroup = new SimilarShotGroup(group.Id, remaining, group.Span);
+            bool matching = !sharpestGone && remaining.Skip(1).All(f => matches[f].Look?.Same == true);
+            var newGroup = new SimilarShotGroup(group.Id, remaining, group.Span, matching);
             groups.Add(newGroup);
             for (int i = 0; i < remaining.Count; i++)
             {
                 var old = matches[remaining[i]];
-                matches[remaining[i]] = old with { Group = newGroup, IsSharpest = i == 0, Offset = old.Offset - sharpestOffset };
+                matches[remaining[i]] = old with
+                {
+                    Group = newGroup,
+                    IsSharpest = i == 0,
+                    Offset = old.Offset - sharpestOffset,
+                    Look = sharpestGone || i == 0 ? null : old.Look,
+                };
             }
         }
 
@@ -106,6 +122,10 @@ public sealed record SimilarShotReport(
 /// </para>
 /// Files that are duplicate copies of another are left out, so a group never repeats
 /// what the duplicate check already found.
+/// <para>
+/// Each shot in a group is then compared with the sharpest more closely (see
+/// <see cref="ShotComparer"/>), which settles whether it shows anything the sharpest does not.
+/// </para>
 /// </summary>
 public sealed class SimilarShotFinder
 {
@@ -307,29 +327,64 @@ public sealed class SimilarShotFinder
 
         cancellationToken.ThrowIfCancellationRequested();
 
+        // Dated groups in time order, then the undated ones in file order; each sharpest first.
+        var ordered = clusters.OrderBy(m => m.Min(i => taken[i]) ?? DateTime.MaxValue).ThenBy(m => m.Min())
+            .Select(m => m.OrderByDescending(i => sharpness[i]).ThenBy(i => taken[i]).ToList())
+            .ToList();
+
+        // Phase 4: look closer at each shot against the sharpest of its group. The hashes say
+        // the pictures are alike as a whole; this says whether anything in them differs.
+        var looks = new ShotVerdict?[n];
+        Interlocked.Add(ref total, ordered.Sum(m => m.Count - 1));
+        Parallel.ForEach(ordered, options, ranked =>
+        {
+            var best = candidates[ranked[0]];
+            ShotReference? reference = null;
+            try
+            {
+                foreach (int i in ranked.Skip(1))
+                {
+                    // Remembered with the file, for as long as it is compared with the same sharpest shot.
+                    // An answer of "not compared" may be a passing failure, and is asked for again.
+                    looks[i] = AnalysisCache.Shared.GetOrCompute(candidates[i], AnalysisCache.ShotLook,
+                        stored => stored.Against == best.Path && stored.Length == best.Length && stored.Ticks == best.LastWriteTime.Ticks,
+                        () => new StoredLook(best.Path, best.Length, best.LastWriteTime.Ticks, (reference ??= new ShotReference(best.Path, cancellationToken)).Judge(candidates[i].Path)),
+                        stored => stored.Verdict.Gap != ShotGap.NotCompared).Verdict;
+                    Step();
+                }
+            }
+            finally
+            {
+                reference?.Dispose();
+            }
+        });
+
+        cancellationToken.ThrowIfCancellationRequested();
+
         var groups = new List<SimilarShotGroup>();
         var matches = new Dictionary<ImageFile, SimilarShotMatch>();
         int id = 0;
-        // Dated groups in time order, then the undated ones in file order.
-        foreach (var cluster in clusters.OrderBy(m => m.Min(i => taken[i]) ?? DateTime.MaxValue).ThenBy(m => m.Min()))
+        foreach (var ranked in ordered)
         {
-            var ranked = cluster.OrderByDescending(i => sharpness[i]).ThenBy(i => taken[i]).ToList();
             int sharpest = ranked[0];
-            TimeSpan? span = cluster.Max(i => taken[i]) - cluster.Min(i => taken[i]);
-            var group = new SimilarShotGroup(++id, ranked.Select(i => candidates[i]).ToList(), span);
+            TimeSpan? span = ranked.Max(i => taken[i]) - ranked.Min(i => taken[i]);
+            var group = new SimilarShotGroup(++id, ranked.Select(i => candidates[i]).ToList(), span, ranked.Skip(1).All(i => looks[i]?.Same == true));
             groups.Add(group);
             foreach (int i in ranked)
             {
                 int distance = i == sharpest ? 0
                     : distances.TryGetValue((Math.Min(i, sharpest), Math.Max(i, sharpest)), out var d) ? d
                     : signatures[i]!.CompareUpright(signatures[sharpest]!).Distance;
-                matches[candidates[i]] = new SimilarShotMatch(group, i == sharpest, sharpness[i], taken[i] - taken[sharpest], distance);
+                matches[candidates[i]] = new SimilarShotMatch(group, i == sharpest, sharpness[i], taken[i] - taken[sharpest], distance, i == sharpest ? null : looks[i]);
             }
         }
 
         int undated = Enumerable.Range(0, n).Count(i => signatures[i] is not null && taken[i] is null);
         return new SimilarShotReport(groups, matches, n, undated);
     }
+
+    /// <summary>What the closer look at a shot found, and the sharpest shot it was compared with, as it was then.</summary>
+    internal sealed record StoredLook(string Against, long Length, long Ticks, ShotVerdict Verdict);
 
     /// <summary>How many spots the two pictures show in the same arrangement.</summary>
     private static int SharedSpots(CropFeatureSet a, CropFeatureSet b) =>

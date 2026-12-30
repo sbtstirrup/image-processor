@@ -23,6 +23,7 @@ partial class MainForm
         screenshotsTabPage = new TabPage();
         blurryTabPage = new TabPage();
         similarShotsTabPage = new TabPage();
+        matchingShotsTabPage = new TabPage();
         croppedTabPage = new TabPage();
         duplicatesTabPage = new TabPage();
         pairsTabPage = new TabPage();
@@ -50,6 +51,7 @@ partial class MainForm
         deleteHeicWithJpegMenuItem = new ToolStripMenuItem();
         moveSeparator = new ToolStripSeparator();
         moveSelectedToUploadMenuItem = new ToolStripMenuItem();
+        keepMatchingShotsMenuItem = new ToolStripMenuItem();
         moveSelectedContextMenuItem = new ToolStripMenuItem();
         moveToUploadMenuItem = new ToolStripMenuItem();
         fileSeparator = new ToolStripSeparator();
@@ -109,7 +111,7 @@ partial class MainForm
         //
         // fileMenuItem
         //
-        fileMenuItem.DropDownItems.AddRange(new ToolStripItem[] { openFolderMenuItem, selectAllButBestMenuItem, deleteMenuItem, compareGroupMenuItem, keepThisFileMenuItem, keepOneMenuItem, keepGroupMenuItem, deleteGroupMenuItem, deleteDuplicateCopiesMenuItem, deletePairCopiesMenuItem, deleteLivePhotoClipsMenuItem, deleteOrphanClipsMenuItem, deleteHeicWithJpegMenuItem, deleteHeicMenuItem, restoreDamagedMenuItem, moveSeparator, moveSelectedToUploadMenuItem, moveToUploadMenuItem, fileSeparator, exitMenuItem });
+        fileMenuItem.DropDownItems.AddRange(new ToolStripItem[] { openFolderMenuItem, selectAllButBestMenuItem, deleteMenuItem, compareGroupMenuItem, keepThisFileMenuItem, keepOneMenuItem, keepGroupMenuItem, deleteGroupMenuItem, deleteDuplicateCopiesMenuItem, deletePairCopiesMenuItem, deleteLivePhotoClipsMenuItem, deleteOrphanClipsMenuItem, deleteHeicWithJpegMenuItem, deleteHeicMenuItem, restoreDamagedMenuItem, moveSeparator, moveSelectedToUploadMenuItem, keepMatchingShotsMenuItem, moveToUploadMenuItem, fileSeparator, exitMenuItem });
         fileMenuItem.Name = "fileMenuItem";
         fileMenuItem.Text = "&File";
         //
@@ -229,6 +231,12 @@ partial class MainForm
         moveSelectedToUploadMenuItem.ShortcutKeys = Keys.F8;
         moveSelectedToUploadMenuItem.Text = "Move Selected Files to &Upload Folder...";
         moveSelectedToUploadMenuItem.Click += MoveSelectedToUploadMenuItem_Click;
+        //
+        // keepMatchingShotsMenuItem
+        //
+        keepMatchingShotsMenuItem.Name = "keepMatchingShotsMenuItem";
+        keepMatchingShotsMenuItem.Text = "Move Sharpest of Each Matchin&g Group to Upload Folder, Rest to Recycle Bin...";
+        keepMatchingShotsMenuItem.Click += KeepMatchingShotsMenuItem_Click;
         //
         // moveSelectedContextMenuItem
         //
@@ -497,6 +505,7 @@ partial class MainForm
         viewTabControl.Controls.Add(duplicatesTabPage);
         viewTabControl.Controls.Add(pairsTabPage);
         viewTabControl.Controls.Add(similarShotsTabPage);
+        viewTabControl.Controls.Add(matchingShotsTabPage);
         viewTabControl.Controls.Add(croppedTabPage);
         viewTabControl.Controls.Add(livePhotosTabPage);
         viewTabControl.Controls.Add(orphanClipsTabPage);
@@ -575,6 +584,12 @@ partial class MainForm
         similarShotsTabPage.Text = "Similar Shots";
         similarShotsTabPage.UseVisualStyleBackColor = true;
         //
+        // matchingShotsTabPage
+        //
+        matchingShotsTabPage.Name = "matchingShotsTabPage";
+        matchingShotsTabPage.Text = "Matching Shots";
+        matchingShotsTabPage.UseVisualStyleBackColor = true;
+        //
         // blurryTabPage
         //
         blurryTabPage.Name = "blurryTabPage";
@@ -637,6 +652,7 @@ partial class MainForm
     private TabPage screenshotsTabPage;
     private TabPage blurryTabPage;
     private TabPage similarShotsTabPage;
+    private TabPage matchingShotsTabPage;
     private TabPage croppedTabPage;
     private TabPage duplicatesTabPage;
     private TabPage pairsTabPage;
@@ -664,6 +680,7 @@ partial class MainForm
     private ToolStripMenuItem deleteHeicWithJpegMenuItem;
     private ToolStripSeparator moveSeparator;
     private ToolStripMenuItem moveSelectedToUploadMenuItem;
+    private ToolStripMenuItem keepMatchingShotsMenuItem;
     private ToolStripMenuItem moveSelectedContextMenuItem;
     private ToolStripMenuItem moveToUploadMenuItem;
     private ToolStripSeparator fileSeparator;

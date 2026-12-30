@@ -20,6 +20,7 @@ public sealed class OrganiseDialog : Form
     private readonly ListView _breakdown;
     private readonly Label _warning;
     private readonly CheckBox? _withClips;
+    private readonly string? _subject;
 
     public string DestinationFolder => _folderInput.Text.Trim();
 
@@ -29,17 +30,21 @@ public sealed class OrganiseDialog : Form
     /// <param name="plan">The moves, including those of <paramref name="clips"/>.</param>
     /// <param name="selection">True when the plan covers only the selected files, not everything listed.</param>
     /// <param name="clips">Live Photo clips of the selected photos, not selected themselves: moved only if the box is ticked.</param>
+    /// <param name="title">The dialog's title, where the move is part of another command.</param>
+    /// <param name="subject">What the selection is, in place of "the N selected file(s)".</param>
+    /// <param name="afterwards">What the command goes on to do once the files have moved, shown above the buttons.</param>
     public OrganiseDialog(OrganisePlan plan, string defaultFolder, Func<ImageFile, bool> isFlagged, Func<long, string> formatSize,
-        bool selection = false, IReadOnlySet<ImageFile>? clips = null)
+        bool selection = false, IReadOnlySet<ImageFile>? clips = null, string? title = null, string? subject = null, string? afterwards = null)
     {
         _whole = plan;
         _clips = clips ?? new HashSet<ImageFile>();
         _selection = selection;
         _isFlagged = isFlagged;
         _formatSize = formatSize;
+        _subject = subject;
         Plan = plan;
 
-        Text = selection ? "Move Selected Files to Upload Folder" : "Move Remaining Files to Upload Folder";
+        Text = title ?? (selection ? "Move Selected Files to Upload Folder" : "Move Remaining Files to Upload Folder");
         FormBorderStyle = FormBorderStyle.FixedDialog;
         MaximizeBox = false;
         MinimizeBox = false;
@@ -89,6 +94,13 @@ public sealed class OrganiseDialog : Form
             y += 28;
         }
 
+        Label? then = null;
+        if (afterwards is not null)
+        {
+            then = new Label { Text = afterwards, Location = new Point(12, y), Size = new Size(496, 50) };
+            y += 56;
+        }
+
         _warning = new Label { Location = new Point(12, y), Size = new Size(496, 36) };
         y += 36;
 
@@ -106,6 +118,7 @@ public sealed class OrganiseDialog : Form
 
         Controls.AddRange([_intro, folderLabel, _folderInput, browse, _breakdown]);
         if (_withClips is not null) Controls.Add(_withClips);
+        if (then is not null) Controls.Add(then);
         Controls.AddRange([_warning, ok, cancel]);
         AcceptButton = ok;
         CancelButton = cancel;
@@ -122,7 +135,7 @@ public sealed class OrganiseDialog : Form
 
         int clips = plan.Moves.Count(m => _clips.Contains(m.File));
         _intro.Text = (_selection
-                ? $"Move the {plan.Moves.Count - clips:N0} selected file(s)"
+                ? (_subject is null ? $"Move the {plan.Moves.Count - clips:N0} selected file(s)" : $"Move {_subject}: {plan.Moves.Count - clips:N0} file(s)")
                     + (clips > 0 ? $" and their {clips:N0} Live Photo clip(s)" : "")
                     + $" ({_formatSize(plan.TotalBytes)})"
                 : $"Move {plan.Moves.Count:N0} file(s) ({_formatSize(plan.TotalBytes)})")
@@ -130,7 +143,7 @@ public sealed class OrganiseDialog : Form
             $"Files whose date cannot be read go into \"{OrganisePlan.UndatedFolder}\"" +
             (plan.Inferred > 0 ? $"; {plan.Inferred:N0} without a date of their own were placed by neighbouring camera numbers" : "") +
             (_selection
-                ? ". Files are moved, not copied; everything not selected stays where it is."
+                ? _subject is null ? ". Files are moved, not copied; everything not selected stays where it is." : ". Files are moved, not copied."
                 : ". Files are moved, not copied, so the current folder is emptied of them.");
 
         _breakdown.BeginUpdate();
