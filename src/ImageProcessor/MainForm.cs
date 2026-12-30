@@ -43,6 +43,8 @@ public partial class MainForm : Form
     private bool _runningAll;
     private CancellationTokenSource? _operationCts;
     private CancellationTokenSource? _previewCts;
+    /// <summary>True while a change of selection in the Files tab is waiting to be acted on.</summary>
+    private bool _selectionChanging;
 
     public MainForm(string? initialFolder = null)
     {
@@ -95,11 +97,21 @@ public partial class MainForm : Form
         {
             await DeleteSelectedThumbnailsAsync(tab);
         }
+        else if (imageListView.SelectedItems.Count > 1)
+        {
+            await DeleteSelectedRowsAsync();
+        }
         else
         {
             DeleteSelected();
         }
     }
+
+    /// <summary>The files selected in whichever view is showing: rows in the Files tab, thumbnails in the others.</summary>
+    private IReadOnlyList<ImageFile> SelectedFiles =>
+        ActiveGalleryTab is { } tab
+            ? tab.Gallery.SelectedFiles
+            : imageListView.SelectedItems.Cast<ListViewItem>().Select(i => (ImageFile)i.Tag!).ToList();
 
     // ---- Thumbnail tabs: one flagged category each, as large multi-selectable thumbnails ----
 
@@ -136,13 +148,11 @@ public partial class MainForm : Form
             () => _screenshots is { } screenshots ? _files.Where(f => screenshots.IsScreenshot(f)).ToList() : null,
             file => Path.GetFileName(file.Path));
 
-        // Square box, blurriest first, with the score under each so the threshold can be judged.
+        // Square box, blurriest first, with the blur under each so the threshold can be judged.
         AddGalleryTab(blurryTabPage, "Blurry", "blurry image", new Size(400, 400),
-            () => _blur is { } blur
-                ? _files.Where(f => blur.IsBlurry(f, _settings.BlurThreshold)).OrderBy(f => blur.Sharpness[f]).ToList()
-                : null,
-            file => _blur?.Sharpness.TryGetValue(file, out var sharpness) == true
-                ? $"{Path.GetFileName(file.Path)}  (sharpness {sharpness:0})"
+            () => _blur?.Blurry(_settings.BlurLimit),
+            file => _blur?.Focus.TryGetValue(file, out var focus) == true && focus.Known
+                ? $"{Path.GetFileName(file.Path)}  (blur {focus.Spread:0.0})"
                 : Path.GetFileName(file.Path));
 
         // One section per duplicate group, best copy first and marked. The label leads with how
@@ -350,7 +360,7 @@ public partial class MainForm : Form
         var selected = tab.Gallery.SelectedFiles;
         if (selected.Count > 0)
         {
-            statusLabel.Text = $"{selected.Count:N0} {tab.Noun}(s) selected ({FormatSize(selected.Sum(f => f.Length))}). Press Delete to move them to the Recycle Bin."
+            statusLabel.Text = $"{selected.Count:N0} {tab.Noun}(s) selected ({FormatSize(selected.Sum(f => f.Length))}). Press Delete to move them to the Recycle Bin, or F8 to move them to the upload folder."
                 + (selected is [var only] && GroupOf(only) is not null
                     ? " F9 compares its group side by side, F10 keeps only this one, F11 keeps this one and leaves the rest in the group, F12 keeps the whole group, Shift+Delete removes the whole group."
                     : "");
@@ -394,6 +404,7 @@ public partial class MainForm : Form
         }
 
         viewTabControl.SelectedTab = filesTabPage;
+        imageListView.SelectedItems.Clear();
         target.Selected = true;
         target.Focused = true;
         target.EnsureVisible();
@@ -444,6 +455,17 @@ public partial class MainForm : Form
         gallery.SelectAt(index);
         statusLabel.Text = result;
         UpdateCommandState();
+    }
+
+    /// <summary>Moves the several rows selected in the Files tab to the Recycle Bin, after asking, and selects what follows.</summary>
+    private async Task DeleteSelectedRowsAsync()
+    {
+        var files = SelectedFiles;
+        int index = FirstIndexOf(files);
+        if (await RemoveFilesAsync(files, "selected files", "Only the files you selected are moved.", defaultOk: true))
+        {
+            SelectAt(index);
+        }
     }
 
     /// <summary>Sends the selected image to the Recycle Bin and selects the next one.</summary>
@@ -677,8 +699,7 @@ public partial class MainForm : Form
         }
         if (_blur is not null)
         {
-            double threshold = _settings.BlurThreshold;
-            Add("blurry", _blur.Sharpness.Where(kv => kv.Value < threshold).Select(kv => kv.Key));
+            Add("blurry", _blur.Blurry(_settings.BlurLimit));
         }
         if (_screenshots is not null)
         {
@@ -747,11 +768,15 @@ public partial class MainForm : Form
     private void ListContextMenu_Opening(object? sender, System.ComponentModel.CancelEventArgs e)
     {
         bool busy = IsBusy || _runningAll;
-        bool hasSelection = imageListView.SelectedItems.Count > 0;
-        ImageFile? selected = hasSelection ? (ImageFile)imageListView.SelectedItems[0].Tag! : null;
+        int count = imageListView.SelectedItems.Count;
+        bool hasSelection = count > 0;
+        ImageFile? selected = count == 1 ? (ImageFile)imageListView.SelectedItems[0].Tag! : null;
         var others = selected is null ? null : OthersInGroup(selected);
 
         deleteContextMenuItem.Enabled = !busy && hasSelection;
+        deleteContextMenuItem.Text = count > 1 ? $"Move {count:N0} files to &Recycle Bin..." : "Move to &Recycle Bin";
+        moveSelectedContextMenuItem.Enabled = !busy && hasSelection;
+        moveSelectedContextMenuItem.Text = count > 1 ? $"Move {count:N0} files to &upload folder..." : "Move to &upload folder...";
         var group = selected is null ? null : GroupOf(selected);
         deleteGroupContextMenuItem.Enabled = !busy && group is not null;
         keepGroupContextMenuItem.Enabled = !busy && group is not null;
@@ -821,7 +846,7 @@ public partial class MainForm : Form
     }
 
     private Task<bool> FindBlurryAsync(string prefix = "") => RunAnalysisAsync(
-        prefix + "Measuring sharpness",
+        prefix + "Measuring focus and sharpness",
         (progress, token) => new BlurDetector().AnalyseAsync(ImageFiles, progress, token),
         report =>
         {
@@ -1229,13 +1254,13 @@ public partial class MainForm : Form
     }
 
     /// <summary>
-    /// The file the group commands act on: the selected row in the Files tab, or the selected
-    /// thumbnail in a thumbnail tab when exactly one is selected.
+    /// The file the group commands act on: the selected row in the Files tab or the selected
+    /// thumbnail in a thumbnail tab, when exactly one is selected.
     /// </summary>
     private ImageFile? CommandFile =>
         ActiveGalleryTab is { } tab
             ? (tab.Gallery.SelectedFiles is [var only] ? only : null)
-            : imageListView.SelectedItems.Count > 0 ? (ImageFile)imageListView.SelectedItems[0].Tag! : null;
+            : imageListView.SelectedItems.Count == 1 ? (ImageFile)imageListView.SelectedItems[0].Tag! : null;
 
     /// <summary>The lowest position occupied by any of <paramref name="files"/> in whichever view is showing.</summary>
     private int FirstIndexOf(IEnumerable<ImageFile> files)
@@ -1265,6 +1290,7 @@ public partial class MainForm : Form
             return;
         }
         var next = imageListView.Items[Math.Min(index, imageListView.Items.Count - 1)];
+        imageListView.SelectedItems.Clear();
         next.Selected = true;
         next.Focused = true;
         next.EnsureVisible();
@@ -1486,23 +1512,59 @@ public partial class MainForm : Form
         return true;
     }
 
-    private async void MoveToUploadMenuItem_Click(object? sender, EventArgs e)
+    private async void MoveToUploadMenuItem_Click(object? sender, EventArgs e) => await MoveToUploadAsync(null);
+
+    /// <summary>
+    /// Moves the files selected in the showing tab to the upload folder, filed by year and
+    /// month as the move of everything would file them, and selects whatever follows.
+    /// </summary>
+    private async void MoveSelectedToUploadMenuItem_Click(object? sender, EventArgs e)
+    {
+        var selected = SelectedFiles;
+        if (selected.Count == 0)
+        {
+            return;
+        }
+
+        int index = FirstIndexOf(selected);
+        if (await MoveToUploadAsync(selected))
+        {
+            SelectAt(index);
+        }
+    }
+
+    /// <summary>
+    /// Moves <paramref name="selected"/>, or everything still listed when it is null, into
+    /// Year\Month folders under the upload folder, after showing where the files will go.
+    /// Returns false when nothing was attempted.
+    /// </summary>
+    private async Task<bool> MoveToUploadAsync(IReadOnlyList<ImageFile>? selected)
     {
         if (IsBusy || _runningAll || _files.Count == 0)
         {
-            return;
+            return false;
+        }
+
+        // The Live Photo clips of the selected photos, not selected themselves. They are planned
+        // with the rest so the dialog can offer to take them along.
+        var clips = new HashSet<ImageFile>();
+        if (selected is not null && _livePhotos is { } livePhotos)
+        {
+            var chosen = selected.ToHashSet();
+            clips.UnionWith(livePhotos.Clips.Where(kv => kv.Value.Photo is { } photo && chosen.Contains(photo) && !chosen.Contains(kv.Key)).Select(kv => kv.Key));
         }
 
         // Phase 1: read capture dates (cancellable, with progress).
         var planCts = new CancellationTokenSource();
         _operationCts = planCts;
         BeginOperation(determinate: true);
-        progressBar.Maximum = _files.Count;
+        progressBar.Maximum = selected?.Count ?? _files.Count;
         progressBar.Value = 0;
         statusLabel.Text = "Reading capture dates...";
         var planProgress = new Progress<AnalysisProgress>(p =>
         {
-            if (planCts.IsCancellationRequested) return;
+            // Reports arrive a moment after they are made: one that lands once the reading is over is stale.
+            if (_operationCts != planCts || planCts.IsCancellationRequested) return;
             progressBar.Maximum = p.Total;
             progressBar.Value = Math.Min(p.Completed, p.Total);
             statusLabel.Text = $"Reading capture dates... {p.Completed:N0} of {p.Total:N0}";
@@ -1511,17 +1573,17 @@ public partial class MainForm : Form
         OrganisePlan plan;
         try
         {
-            plan = await PhotoOrganiser.PlanAsync(_files.ToArray(), _livePhotos, planProgress, planCts.Token);
+            plan = await PhotoOrganiser.PlanAsync(_files.ToArray(), selected is null ? null : [.. selected, .. clips], _livePhotos, planProgress, planCts.Token);
         }
         catch (OperationCanceledException)
         {
             statusLabel.Text = "Move cancelled.";
-            return;
+            return false;
         }
         catch (Exception ex)
         {
             statusLabel.Text = $"Could not read capture dates: {ex.Message}";
-            return;
+            return false;
         }
         finally
         {
@@ -1529,14 +1591,14 @@ public partial class MainForm : Form
         }
 
         // Phase 2: confirm destination.
-        int flagged = _files.Count(IsFlagged);
-        using var dialog = new OrganiseDialog(plan, _settings.UploadFolder, flagged, FormatSize);
+        using var dialog = new OrganiseDialog(plan, _settings.UploadFolder, IsFlagged, FormatSize, selection: selected is not null, clips);
         if (dialog.ShowDialog(this) != DialogResult.OK)
         {
             statusLabel.Text = "Move cancelled.";
-            return;
+            return false;
         }
 
+        plan = dialog.Plan;
         string root = dialog.DestinationFolder;
         if (root != _settings.UploadFolder)
         {
@@ -1554,6 +1616,8 @@ public partial class MainForm : Form
         ClearPreview();
         var moveProgress = new Progress<AnalysisProgress>(p =>
         {
+            // The last report lands after the move is over, and must not write over its result.
+            if (_operationCts != cts) return;
             progressBar.Maximum = p.Total;
             progressBar.Value = Math.Min(p.Completed, p.Total);
             statusLabel.Text = $"Moving files to {root}... {p.Completed:N0} of {p.Total:N0}";
@@ -1568,7 +1632,7 @@ public partial class MainForm : Form
         {
             statusLabel.Text = $"Move failed: {ex.Message}";
             RefreshList();
-            return;
+            return true;
         }
         finally
         {
@@ -1582,7 +1646,9 @@ public partial class MainForm : Form
         if (result.AlreadyInPlace > 0) text += $" {result.AlreadyInPlace:N0} were already in place.";
         if (result.Failures.Count > 0) text += $" {result.Failures.Count:N0} could not be moved (first: {result.Failures[0].File.RelativePath}: {result.Failures[0].Error}).";
         if (result.Cancelled) text += " Cancelled before finishing.";
+        if (selected is not null) text += $" {_files.Count:N0} file(s) remaining.";
         statusLabel.Text = text;
+        return true;
     }
 
     /// <summary>True when any analysis has flagged the file.</summary>
@@ -1590,7 +1656,7 @@ public partial class MainForm : Form
         (_duplicates?.Matches.TryGetValue(file, out var m) == true && !m.IsBest)
         || (_similarShots?.Matches.TryGetValue(file, out var s) == true && !s.IsSharpest)
         || (_crops?.Matches.TryGetValue(file, out var c) == true && !c.IsOriginal)
-        || _blur?.IsBlurry(file, _settings.BlurThreshold) == true
+        || _blur?.IsBlurry(file, _settings.BlurLimit) == true
         || _screenshots?.IsScreenshot(file) == true
         || _readability?.IsUnreadable(file) == true
         || _livePhotos?.IsClip(file) == true
@@ -1626,13 +1692,13 @@ public partial class MainForm : Form
 
     private void BlurThresholdMenuItem_Click(object? sender, EventArgs e)
     {
-        using var dialog = new BlurThresholdDialog(_settings.BlurThreshold);
-        if (dialog.ShowDialog(this) != DialogResult.OK || dialog.Threshold == _settings.BlurThreshold)
+        using var dialog = new BlurThresholdDialog(_settings.BlurLimit);
+        if (dialog.ShowDialog(this) != DialogResult.OK || dialog.Threshold == _settings.BlurLimit)
         {
             return;
         }
 
-        _settings.BlurThreshold = dialog.Threshold;
+        _settings.BlurLimit = dialog.Threshold;
         try
         {
             _settings.Save();
@@ -1772,8 +1838,13 @@ var text = $"{report.Groups.Count:N0} duplicate group(s) covering {report.Matche
 
     private string DescribeBlur(BlurReport report)
     {
-        int blurry = report.CountBlurry(_settings.BlurThreshold);
-        var text = $"{blurry:N0} of {report.FilesAnalysed:N0} image(s) look blurry (sharpness below {_settings.BlurThreshold:0}).";
+        int blurry = report.CountBlurry(_settings.BlurLimit);
+        var text = $"{blurry:N0} of {report.FilesAnalysed:N0} image(s) are blurred all over (blur {_settings.BlurLimit:0.#} or more in their sharpest part).";
+        int unjudged = report.CountUnjudged();
+        if (unjudged > 0)
+        {
+            text += $" {unjudged:N0} too dark or plain to judge were left out.";
+        }
         if (report.FilesUndecodable > 0)
         {
             text += $" {report.FilesUndecodable:N0} file(s) could not be decoded.";
@@ -1806,7 +1877,7 @@ var text = $"{report.Groups.Count:N0} duplicate group(s) covering {report.Matche
         var readability = _readability;
         var livePhotos = _livePhotos;
         var dates = _dates;
-        double threshold = _settings.BlurThreshold;
+        double threshold = _settings.BlurLimit;
         bool hasResults = duplicates is not null || similarShots is not null || crops is not null || blur is not null || screenshots is not null || readability is not null || livePhotos is not null || dates is not null;
         bool onlyFlagged = onlyFlaggedCheckBox.Checked && hasResults;
 
@@ -2004,6 +2075,10 @@ var text = $"{report.Groups.Count:N0} duplicate group(s) covering {report.Matche
         {
             details.Add($"sharpness {s:0}");
         }
+        if (_blur?.Focus.TryGetValue(file, out var focus) == true && focus.Known)
+        {
+            details.Add($"blur {focus.Spread:0.0}");
+        }
         if (_screenshots?.Features.TryGetValue(file, out var features) == true)
         {
             details.Add(features.Describe());
@@ -2059,10 +2134,11 @@ var text = $"{report.Groups.Count:N0} duplicate group(s) covering {report.Matche
         deleteHeicMenuItem.Enabled = !busy && _files.Any(IsHeic);
         deleteHeicWithJpegMenuItem.Enabled = !busy && _files.Any(IsHeic) && HeicWithJpeg().Count > 0;
         moveToUploadMenuItem.Enabled = !busy && _files.Count > 0;
-        // Delete and the group commands follow the visible tab.
+        // Delete, the move of the selection and the group commands follow the visible tab.
         var galleryTab = ActiveGalleryTab;
-        deleteMenuItem.Enabled = !busy
-            && (galleryTab is not null ? galleryTab.Gallery.SelectedItems.Count > 0 : imageListView.SelectedItems.Count > 0);
+        bool anySelected = galleryTab is not null ? galleryTab.Gallery.SelectedItems.Count > 0 : imageListView.SelectedItems.Count > 0;
+        deleteMenuItem.Enabled = !busy && anySelected;
+        moveSelectedToUploadMenuItem.Enabled = !busy && anySelected;
         bool inGroup = CommandFile is { } commandFile && GroupOf(commandFile) is not null;
         deleteGroupMenuItem.Enabled = !busy && inGroup;
         keepThisFileMenuItem.Enabled = !busy && inGroup;
@@ -2072,18 +2148,62 @@ var text = $"{report.Groups.Count:N0} duplicate group(s) covering {report.Matche
         selectAllButBestMenuItem.Enabled = !busy && ActiveGalleryTab is { Highlight: not null } bestTab && bestTab.Gallery.Items.Count > 0;
     }
 
-    private async void ImageListView_SelectedIndexChanged(object? sender, EventArgs e)
+    /// <summary>
+    /// Selecting a range of rows raises this once for every row in it, so the work is put off
+    /// until the list has settled and then done once.
+    /// </summary>
+    private void ImageListView_SelectedIndexChanged(object? sender, EventArgs e)
     {
-        _previewCts?.Cancel();
-        ClearPreview();
-        UpdateCommandState();
+        if (_selectionChanging || !IsHandleCreated)
+        {
+            return;
+        }
+        _selectionChanging = true;
+        BeginInvoke(ShowSelection);
+    }
 
-        if (imageListView.SelectedItems.Count == 0)
+    /// <summary>Ctrl+A selects every row of the Files tab, as it does every thumbnail in the other tabs.</summary>
+    private void ImageListView_KeyDown(object? sender, KeyEventArgs e)
+    {
+        if (e.KeyData != (Keys.Control | Keys.A))
         {
             return;
         }
 
-        var file = (ImageFile)imageListView.SelectedItems[0].Tag!;
+        imageListView.BeginUpdate();
+        foreach (ListViewItem item in imageListView.Items)
+        {
+            item.Selected = true;
+        }
+        imageListView.EndUpdate();
+        e.Handled = true;
+        e.SuppressKeyPress = true;
+    }
+
+    /// <summary>
+    /// Brings the commands and the preview in line with the rows selected in the Files tab.
+    /// With several selected the preview shows the one with the focus, the last one clicked or
+    /// moved to.
+    /// </summary>
+    private async void ShowSelection()
+    {
+        _selectionChanging = false;
+        _previewCts?.Cancel();
+        ClearPreview();
+        UpdateCommandState();
+
+        int count = imageListView.SelectedItems.Count;
+        if (count == 0)
+        {
+            return;
+        }
+
+        var shown = imageListView.FocusedItem is { Selected: true } focused ? focused : imageListView.SelectedItems[0];
+        var file = (ImageFile)shown.Tag!;
+        if (count > 1 && !IsBusy && !_runningAll)
+        {
+            statusLabel.Text = $"{count:N0} files selected ({FormatSize(SelectedFiles.Sum(f => f.Length))}). Press Delete to move them to the Recycle Bin, or F8 to move them to the upload folder.";
+        }
         var cts = new CancellationTokenSource();
         var token = cts.Token;
         _previewCts = cts;

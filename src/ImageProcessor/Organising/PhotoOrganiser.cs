@@ -38,47 +38,89 @@ public sealed record OrganiseResult(int Moved, long Bytes, int AlreadyInPlace, I
 /// </summary>
 public static class PhotoOrganiser
 {
+    public static Task<OrganisePlan> PlanAsync(
+        IReadOnlyList<ImageFile> files,
+        LivePhotoReport? livePhotos,
+        IProgress<AnalysisProgress>? progress,
+        CancellationToken cancellationToken) =>
+        PlanAsync(files, null, livePhotos, progress, cancellationToken);
+
+    /// <summary>
+    /// Plans the move of the files in <paramref name="only"/>, or of every file when it is null.
+    /// A file goes where a plan for all of <paramref name="files"/> would put it: a clip still
+    /// takes its photo's date and an undated file is still dated by its neighbours in the
+    /// camera's numbering, whether or not those are being moved with it. Only the dates that
+    /// can bear on the files being moved are read.
+    /// </summary>
     public static async Task<OrganisePlan> PlanAsync(
         IReadOnlyList<ImageFile> files,
+        IReadOnlyCollection<ImageFile>? only,
         LivePhotoReport? livePhotos,
         IProgress<AnalysisProgress>? progress,
         CancellationToken cancellationToken)
     {
         var dates = new DateTime?[files.Count];
-        int completed = 0;
-
-        // Photos first, so clips can borrow their photo's date.
-        var photoIndex = Enumerable.Range(0, files.Count).Where(i => !files[i].IsVideo).ToArray();
-        var videoIndex = Enumerable.Range(0, files.Count).Where(i => files[i].IsVideo).ToArray();
+        var read = new bool[files.Count];
+        var indexOf = new Dictionary<ImageFile, int>(files.Count);
+        for (int i = 0; i < files.Count; i++) indexOf[files[i]] = i;
+        int completed = 0, total = 0;
         var options = new ParallelOptions { MaxDegreeOfParallelism = Environment.ProcessorCount, CancellationToken = cancellationToken };
 
-        await Parallel.ForEachAsync(photoIndex, options, async (i, token) =>
-        {
-            dates[i] = await CaptureDate.GetAsync(files[i]);
-            progress?.Report(new AnalysisProgress(Interlocked.Increment(ref completed), files.Count));
-        });
+        // The photo a Live Photo clip takes its date from, if it has one in the list.
+        int? PhotoOf(int clip) =>
+            files[clip].IsVideo && livePhotos?.Clips.TryGetValue(files[clip], out var found) == true
+            && found.Photo is { IsVideo: false } photo && indexOf.TryGetValue(photo, out int index)
+                ? index
+                : null;
 
-        var dateByFile = new Dictionary<ImageFile, DateTime?>();
-        foreach (int i in photoIndex) dateByFile[files[i]] = dates[i];
-
-        await Parallel.ForEachAsync(videoIndex, options, async (i, token) =>
+        // Reads the dates of the files at these positions that have not been read yet.
+        async Task ReadAsync(IEnumerable<int> wanted)
         {
-            DateTime? date = null;
-            if (livePhotos?.Clips.TryGetValue(files[i], out var clip) == true && clip.Photo is not null
-                && dateByFile.TryGetValue(clip.Photo, out var photoDate))
+            var batch = wanted.Where(i => !read[i]).ToHashSet();
+            foreach (int i in batch.ToList())
             {
-                date = photoDate;
+                if (PhotoOf(i) is { } photo && !read[photo]) batch.Add(photo);
             }
-            dates[i] = date ?? await CaptureDate.GetAsync(files[i]);
-            progress?.Report(new AnalysisProgress(Interlocked.Increment(ref completed), files.Count));
-        });
+            int reportTotal = Interlocked.Add(ref total, batch.Count);
+
+            // Photos first, so clips can borrow their photo's date.
+            await Parallel.ForEachAsync(batch.Where(i => !files[i].IsVideo), options, async (i, token) =>
+            {
+                dates[i] = await CaptureDate.GetAsync(files[i]);
+                progress?.Report(new AnalysisProgress(Interlocked.Increment(ref completed), reportTotal));
+            });
+            await Parallel.ForEachAsync(batch.Where(i => files[i].IsVideo), options, async (i, token) =>
+            {
+                dates[i] = (PhotoOf(i) is { } photo ? dates[photo] : null) ?? await CaptureDate.GetAsync(files[i]);
+                progress?.Report(new AnalysisProgress(Interlocked.Increment(ref completed), reportTotal));
+            });
+            foreach (int i in batch) read[i] = true;
+        }
+
+        List<int> chosen;
+        if (only is null)
+        {
+            chosen = Enumerable.Range(0, files.Count).ToList();
+            await ReadAsync(chosen);
+        }
+        else
+        {
+            chosen = only.Where(indexOf.ContainsKey).Select(f => indexOf[f]).Distinct().Order().ToList();
+            await ReadAsync(chosen);
+            // An undated file is dated by its neighbours in the camera's numbering, so theirs are needed as well.
+            var undated = chosen.Where(i => dates[i] is null).ToHashSet();
+            if (undated.Count > 0)
+            {
+                await ReadAsync(Neighbours(files, undated));
+            }
+        }
 
         cancellationToken.ThrowIfCancellationRequested();
 
         var inferred = InferFromNeighbours(files, dates);
 
-        var moves = new List<PlannedMove>(files.Count);
-        for (int i = 0; i < files.Count; i++)
+        var moves = new List<PlannedMove>(chosen.Count);
+        foreach (int i in chosen)
         {
             var taken = dates[i];
             string folder = taken is { } d ? Path.Combine(d.Year.ToString("0000"), d.Month.ToString("00")) : OrganisePlan.UndatedFolder;
@@ -104,15 +146,10 @@ public static class PhotoOrganiser
     {
         var inferred = new bool[files.Count];
 
-        var sequences = Enumerable.Range(0, files.Count)
-            .Select(i => (Index: i, Match: CameraNumber.Match(Path.GetFileNameWithoutExtension(files[i].Path))))
-            .Where(x => x.Match.Success && long.TryParse(x.Match.Groups[2].Value, out _))
-            .GroupBy(x => (Path.GetDirectoryName(files[x.Index].Path) ?? "").ToUpperInvariant() + "|" + x.Match.Groups[1].Value.ToUpperInvariant());
-
-        foreach (var sequence in sequences)
+        foreach (var sequence in Sequences(files))
         {
             var dated = sequence.Where(x => dates[x.Index] is not null)
-                .Select(x => (Number: long.Parse(x.Match.Groups[2].Value), Date: dates[x.Index]!.Value))
+                .Select(x => (x.Number, Date: dates[x.Index]!.Value))
                 .OrderBy(x => x.Number)
                 .ToList();
             if (dated.Count == 0)
@@ -121,9 +158,8 @@ public static class PhotoOrganiser
             }
             var numbers = dated.Select(x => x.Number).ToList();
 
-            foreach (var (index, match) in sequence.Where(x => dates[x.Index] is null))
+            foreach (var (index, number) in sequence.Where(x => dates[x.Index] is null))
             {
-                long number = long.Parse(match.Groups[2].Value);
                 int pos = numbers.BinarySearch(number);
                 if (pos < 0) pos = ~pos;
 
@@ -141,6 +177,44 @@ public static class PhotoOrganiser
         }
 
         return inferred;
+    }
+
+    /// <summary>
+    /// The files with camera-style names, as their positions and numbers, one list for each
+    /// folder and prefix: the runs a phone or camera numbered in one sequence.
+    /// </summary>
+    private static List<List<(int Index, long Number)>> Sequences(IReadOnlyList<ImageFile> files) =>
+        Enumerable.Range(0, files.Count)
+            .Select(i => (Index: i, Match: CameraNumber.Match(Path.GetFileNameWithoutExtension(files[i].Path))))
+            .Where(x => x.Match.Success && long.TryParse(x.Match.Groups[2].Value, out _))
+            .GroupBy(x => (Path.GetDirectoryName(files[x.Index].Path) ?? "").ToUpperInvariant() + "|" + x.Match.Groups[1].Value.ToUpperInvariant(),
+                x => (x.Index, Number: long.Parse(x.Match.Groups[2].Value)))
+            .Select(g => g.ToList())
+            .ToList();
+
+    /// <summary>The positions of every file near enough in number to one of <paramref name="undated"/> to lend it a date.</summary>
+    private static List<int> Neighbours(IReadOnlyList<ImageFile> files, IReadOnlySet<int> undated)
+    {
+        var near = new List<int>();
+        foreach (var sequence in Sequences(files))
+        {
+            var wanting = sequence.Where(x => undated.Contains(x.Index)).Select(x => x.Number).Order().ToList();
+            if (wanting.Count == 0)
+            {
+                continue;
+            }
+            foreach (var (index, number) in sequence)
+            {
+                int pos = wanting.BinarySearch(number);
+                if (pos < 0) pos = ~pos;
+                if ((pos < wanting.Count && wanting[pos] - number <= MaxNeighbourDistance)
+                    || (pos > 0 && number - wanting[pos - 1] <= MaxNeighbourDistance))
+                {
+                    near.Add(index);
+                }
+            }
+        }
+        return near;
     }
 
     /// <summary>

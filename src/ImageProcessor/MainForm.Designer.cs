@@ -49,6 +49,8 @@ partial class MainForm
         deleteHeicMenuItem = new ToolStripMenuItem();
         deleteHeicWithJpegMenuItem = new ToolStripMenuItem();
         moveSeparator = new ToolStripSeparator();
+        moveSelectedToUploadMenuItem = new ToolStripMenuItem();
+        moveSelectedContextMenuItem = new ToolStripMenuItem();
         moveToUploadMenuItem = new ToolStripMenuItem();
         fileSeparator = new ToolStripSeparator();
         listContextMenu = new ContextMenuStrip();
@@ -107,7 +109,7 @@ partial class MainForm
         //
         // fileMenuItem
         //
-        fileMenuItem.DropDownItems.AddRange(new ToolStripItem[] { openFolderMenuItem, selectAllButBestMenuItem, deleteMenuItem, compareGroupMenuItem, keepThisFileMenuItem, keepOneMenuItem, keepGroupMenuItem, deleteGroupMenuItem, deleteDuplicateCopiesMenuItem, deletePairCopiesMenuItem, deleteLivePhotoClipsMenuItem, deleteOrphanClipsMenuItem, deleteHeicWithJpegMenuItem, deleteHeicMenuItem, restoreDamagedMenuItem, moveSeparator, moveToUploadMenuItem, fileSeparator, exitMenuItem });
+        fileMenuItem.DropDownItems.AddRange(new ToolStripItem[] { openFolderMenuItem, selectAllButBestMenuItem, deleteMenuItem, compareGroupMenuItem, keepThisFileMenuItem, keepOneMenuItem, keepGroupMenuItem, deleteGroupMenuItem, deleteDuplicateCopiesMenuItem, deletePairCopiesMenuItem, deleteLivePhotoClipsMenuItem, deleteOrphanClipsMenuItem, deleteHeicWithJpegMenuItem, deleteHeicMenuItem, restoreDamagedMenuItem, moveSeparator, moveSelectedToUploadMenuItem, moveToUploadMenuItem, fileSeparator, exitMenuItem });
         fileMenuItem.Name = "fileMenuItem";
         fileMenuItem.Text = "&File";
         //
@@ -221,6 +223,20 @@ partial class MainForm
         //
         moveSeparator.Name = "moveSeparator";
         //
+        // moveSelectedToUploadMenuItem
+        //
+        moveSelectedToUploadMenuItem.Name = "moveSelectedToUploadMenuItem";
+        moveSelectedToUploadMenuItem.ShortcutKeys = Keys.F8;
+        moveSelectedToUploadMenuItem.Text = "Move Selected Files to &Upload Folder...";
+        moveSelectedToUploadMenuItem.Click += MoveSelectedToUploadMenuItem_Click;
+        //
+        // moveSelectedContextMenuItem
+        //
+        moveSelectedContextMenuItem.Name = "moveSelectedContextMenuItem";
+        moveSelectedContextMenuItem.ShortcutKeyDisplayString = "F8";
+        moveSelectedContextMenuItem.Text = "Move to &upload folder...";
+        moveSelectedContextMenuItem.Click += MoveSelectedToUploadMenuItem_Click;
+        //
         // moveToUploadMenuItem
         //
         moveToUploadMenuItem.Name = "moveToUploadMenuItem";
@@ -232,7 +248,7 @@ partial class MainForm
         //
         // listContextMenu
         //
-        listContextMenu.Items.AddRange(new ToolStripItem[] { keepThisMenuItem, keepOneContextMenuItem, keepGroupContextMenuItem, deleteContextMenuItem, deleteGroupContextMenuItem });
+        listContextMenu.Items.AddRange(new ToolStripItem[] { keepThisMenuItem, keepOneContextMenuItem, keepGroupContextMenuItem, deleteContextMenuItem, deleteGroupContextMenuItem, moveSelectedContextMenuItem });
         listContextMenu.Name = "listContextMenu";
         listContextMenu.Opening += ListContextMenu_Opening;
         //
@@ -443,12 +459,12 @@ partial class MainForm
         imageListView.Columns.AddRange(new ColumnHeader[] { nameColumn, sizeColumn, modifiedColumn, issueColumn, qualityColumn });
         imageListView.Dock = DockStyle.Fill;
         imageListView.FullRowSelect = true;
-        imageListView.MultiSelect = false;
         imageListView.Name = "imageListView";
         imageListView.UseCompatibleStateImageBehavior = false;
         imageListView.View = View.Details;
         imageListView.ContextMenuStrip = listContextMenu;
         imageListView.ColumnClick += ImageListView_ColumnClick;
+        imageListView.KeyDown += ImageListView_KeyDown;
         imageListView.SelectedIndexChanged += ImageListView_SelectedIndexChanged;
         //
         // columns
@@ -647,6 +663,8 @@ partial class MainForm
     private ToolStripMenuItem deleteHeicMenuItem;
     private ToolStripMenuItem deleteHeicWithJpegMenuItem;
     private ToolStripSeparator moveSeparator;
+    private ToolStripMenuItem moveSelectedToUploadMenuItem;
+    private ToolStripMenuItem moveSelectedContextMenuItem;
     private ToolStripMenuItem moveToUploadMenuItem;
     private ToolStripSeparator fileSeparator;
     private ContextMenuStrip listContextMenu;

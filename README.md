@@ -92,10 +92,50 @@ A Windows Forms (.NET 10, Windows 10 SDK 19041 or later) desktop app for tidying
   keeping 60% or more of each side were found, about 9 in 10 at 45%, and few below that. The
   first run decodes every picture (about 90 s for 17,000); the spots are then kept in
   `%LocalAppData%\ImageProcessor\crop-features.bin` and later runs take about 10 s.
-- Find blurry images (Analyse > Find Blurry Images, Ctrl+B): variance of the Laplacian on a 512 px
-  grayscale decode. Images below the threshold (default 100, adjustable via Analyse > Blur Threshold,
-  saved to `%LocalAppData%\ImageProcessor\settings.json`) are flagged and tinted red. The score is
-  content-dependent, so flat subjects such as plain walls can score low while being sharp.
+- Find blurry images (Analyse > Find Blurry Images, Ctrl+B): flags the pictures that are blurred
+  all over, and only those. A portrait with its background thrown out of focus is not blurry,
+  and nor is a sharp picture of something plain; a picture is blurry when even its sharpest
+  part is.
+  - Each picture is reduced to 1024 px. At every point on an edge the check measures the
+    distance over which the brightness climbs from a tenth of the step across the edge to
+    nine tenths: a little over 2 px in focus, 2.5 times the sigma of a blur, most of the
+    length of a smear, and the same whatever the contrast.
+  - The frame is cut into overlapping 64 px squares. A square is as sharp as the crisper
+    quarter of its edges (the stronger edges counting for more), in the worst of the
+    directions an edge can be crossed in: camera shake smears along one line and leaves the
+    edges that run along it crisp. A square needs edges in three of the four directions to
+    be judged, and a faint edge beside strong ones is not counted, because a smear leaves
+    faint bands with crisp ends.
+  - The picture's blur is that of its third-sharpest square, so a small subject in focus is
+    enough and one odd square is not. Squares in the corners are left out: that is where a
+    camera prints the date, in crisp figures, over however blurred a picture.
+  - A square can lack the very direction a shake smeared, so each direction is also looked
+    at over the whole picture: one that shows in a tenth of the squares or more and is crisp
+    in none of them makes the picture blurry. (Asking every square for all four directions
+    instead calls sharp pictures of straight-edged things blurred: a box, a plank, a boat on
+    the sea. Their few squares with something in every direction have a soft shadow or a
+    rounded corner in one of them.)
+  - A picture with too little in it to judge (a black frame, an empty sky, a snowfield) is
+    not called blurry; the status line says how many there were. The exception is a picture
+    with plenty of light and shade and still no edge anywhere, which has been blurred away.
+  - Pictures with a blur at or over the threshold are flagged and tinted red. The threshold
+    is 5 to begin with: edges twice as wide as focus gives. Analyse > Blur Threshold changes
+    it (about 4 is slightly soft, 8 badly blurred) and saves it to
+    `%LocalAppData%\ImageProcessor\settings.json`.
+  Measured on 191 photographs in focus, with copies of each altered in memory: with the
+  background blurred and a subject a fifth, a twelfth or a thirtieth of the frame left
+  sharp, none of 515 was called blurry; blurred all over by half of one per cent of the
+  longer side or more, with or without a date printed in the corner, all 570 that could be
+  judged were. A straight shake of 2.5% of the longer side was caught 562 times in 573 and one
+  of 1.2% 468 times; one of 0.6% is left alone as slightly soft. On the 32,000-picture
+  library the check flags 881 pictures. The whole-frame score it replaces flagged 2,427,
+  of which 1,783 are no longer flagged (backgrounds out of focus, plain subjects, dark
+  frames), and missed 237 that are flagged now (shaken pictures with enough grain or
+  texture to score well). What it cannot tell is a subject that is soft by nature: cloud,
+  mist or smooth water filling the frame reads as blur.
+  The whole-frame score, the variance of the Laplacian on a 512 px decode, is still taken
+  and shown as "sharpness". It depends on what the picture is of, so it only ranks versions
+  of the same picture: the copies in a duplicate group, the frames of a burst.
 - Find screenshots (Analyse > Find Screenshots, Ctrl+Shift+S): combines pixel flatness (fraction
   of identical neighbouring pixels, which camera noise keeps near zero), hard-edge density (crisp
   text and UI chrome), the absence of camera EXIF, and common screen dimensions. Flagged files are
@@ -223,9 +263,10 @@ A Windows Forms (.NET 10, Windows 10 SDK 19041 or later) desktop app for tidying
   background the first time the tab is opened. Select several with Ctrl or Shift click (Ctrl+A
   for all) and press Delete to move them to the Recycle Bin; one file goes straight away, several
   ask first. Double-click a thumbnail to open it in the Files tab at full size.
-- Blurry tab: the same thumbnail view for every image below the blur threshold, in a 400 x 400 px
-  box, blurriest first, with the sharpness score under each. It follows the threshold, so
-  changing it under Analyse > Blur Threshold adds or removes thumbnails.
+- Blurry tab: the same thumbnail view for every image at or over the blur threshold, in a
+  400 x 400 px box, blurriest first, with the blur under each. It follows the threshold, so
+  changing it under Analyse > Blur Threshold adds or removes thumbnails. In the Files tab the
+  Quality column gives each picture's blur beside its sharpness.
 - Duplicates tab: the same thumbnail view with one section per duplicate group. The best copy
   comes first with a green frame; each label says how the file relates to it (exact duplicate,
   looks the same, similar, mirrored) and gives its relative path. Duplicate videos show their
@@ -266,7 +307,7 @@ A Windows Forms (.NET 10, Windows 10 SDK 19041 or later) desktop app for tidying
   section per reason (empty file, decode failed and so on). Most show "No preview" in a smaller
   240 x 240 px box; any the preview decoder can still open show a picture.
 - Analysis results are remembered between sessions. Each file's measurements (hashes, capture
-  time, sharpness, screenshot signals, readability, clip duration) are stored in
+  time, sharpness, focus, screenshot signals, readability, clip duration) are stored in
   `%LocalAppData%\ImageProcessor\analysis-cache.json.gz` and reused while the file's path, size
   and modified time are unchanged, so re-running an analysis on a folder seen before only
   measures new or changed files. Grouping is redone each run from the stored measurements. Files
@@ -314,9 +355,25 @@ A Windows Forms (.NET 10, Windows 10 SDK 19041 or later) desktop app for tidying
   shows the per-year breakdown, warns if flagged files are still listed, and lets you change the
   destination (default `C:\Photos_Ready_To_Upload`, remembered in settings). Name clashes get a
   numeric suffix; files already in place are skipped.
+- F8 (or File > Move Selected Files to Upload Folder, also on the right-click menu) moves just
+  the selected files there, leaving the rest listed: the rows selected in the Files tab, or the
+  thumbnails selected in any other tab. Each file goes where the move of everything would put
+  it: a clip selected without its photo still takes the photo's date, and a file with no date
+  of its own is still placed by its neighbours in the camera's numbering, selected or not. The
+  same dialog shows where the files will go and says how many of them are still flagged. When
+  selected photos have Live Photo clips that are not selected, the dialog offers to take the
+  clips along; left unticked, a clip stays behind, and the next Live Photo check will list it
+  as orphaned. Afterwards the next file in the list is selected. One thing to know: an undated
+  file left behind loses the neighbours that were moved, so if those were what dated it, a
+  later move files it under `Undated`. The Date Problems tab shows which files are dated that
+  way.
+- The Files tab takes a selection of several rows: Ctrl or Shift click, or Ctrl+A for all. The
+  preview shows the row last clicked, and the status line counts the selection. F8 and Delete
+  act on all of it; the group commands (F9 to F12, Shift+Delete) need a single row.
 - Delete key (or File > Move to Recycle Bin) sends the selected image to the Recycle Bin, updates
   any duplicate/blur results (a group left with one member is dissolved, the best copy is re-picked)
-  and selects the next image, so you can step through flagged files quickly.
+  and selects the next image, so you can step through flagged files quickly. With several rows
+  selected it asks first, as it does for several thumbnails.
 - The window opens maximised with the preview taking the right third.
 
 ## Planned features
@@ -344,6 +401,17 @@ dotnet run -c Release --project tests/ImageProcessor.GroundTruth -- "C:\Photos\2
 `--take N` uses the first N sound photographs, `--only text` the kinds of damage whose name
 contains the text, and `--save folder` keeps the rebuilt copies to look at.
 
+With `--blur` the same project measures the blur check instead. From each photograph that is
+in focus it makes, in memory, pictures with the background blurred and a subject left sharp,
+pictures blurred all over by three amounts, pictures shaken along a line by three amounts at
+three angles, and pictures with a date printed in the corner, and it adds frames with nothing
+in them. It exits with 1 if a picture with something in focus, or nothing in it, was called
+blurry, or one blurred all over by half of one per cent or more was not.
+
+```
+dotnet run -c Release --project tests/ImageProcessor.GroundTruth -- "C:\Photos\2018" --take 40 --blur
+```
+
 With `--copies` the same project measures the duplicate check's closer look instead. From each
 photograph it makes copies (saved again at three qualities, half and quarter size, PNG) and
 edits (brighter, warmer, grey, cropped, captioned, patched), all in memory, and it searches
@@ -352,6 +420,19 @@ many copies were recognised and exits with 1 if any edit or neighbour passed as 
 
 ```
 dotnet run -c Release --project tests/ImageProcessor.GroundTruth -- "C:\Photos\2018" --take 40 --copies
+```
+
+With `--filing` the same project measures the move of a selection to the upload folder
+instead. In a temporary folder it makes copies of the dated photographs given, numbered as a
+camera numbers them, and adds files with no date of their own (one beside a dated neighbour,
+one far from any), a file dated by a Takeout sidecar, a Live Photo clip, and a second file of
+the same name in another folder. It plans the move of each file alone, of every third and of
+random halves, and carries one selection out. It exits with 1 if any selected file was to be
+filed anywhere but where the move of everything would file it, or if anything moved that was
+not selected, did not arrive whole, or left its sidecar behind. The folder is removed afterwards.
+
+```
+dotnet run -c Release --project tests/ImageProcessor.GroundTruth -- "C:\Photos\2018" --take 24 --filing
 ```
 
 Pass a folder path as the first argument to open it on startup:
@@ -384,7 +465,8 @@ dotnet run --project src/ImageProcessor -- "C:\Photos"
 - `src/ImageProcessor/Analysis/CropMatcher.cs` - where one picture sits inside another, from their spots, and how well the pixels agree there
 - `src/ImageProcessor/Analysis/CropFeatureStore.cs` - on-disk store of every picture's spots
 - `src/ImageProcessor/Imaging/GrayImage.cs` - brightness-only image with area resampling, blur and correlation
-- `src/ImageProcessor/Analysis/BlurDetector.cs` - per-file sharpness scores, `BlurReport` model
+- `src/ImageProcessor/Analysis/BlurDetector.cs` - per-file focus and sharpness, `BlurReport` model
+- `src/ImageProcessor/Analysis/FocusMeasure.cs` - how blurred the sharpest part of a picture is: edge widths by direction over overlapping squares
 - `src/ImageProcessor/Analysis/ScreenshotDetector.cs` - flatness/hard-edge/EXIF/dimension features and the screenshot rule
 - `src/ImageProcessor/Analysis/ReadabilityChecker.cs` - decode probe with failure reasons, `ReadabilityReport` model
 - `src/ImageProcessor/Imaging/JpegInspector.cs` - reads a JPEG's structure and data without decoding it: how many rows are sound, embedded previews, and a copy cut down to the sound rows
@@ -392,7 +474,7 @@ dotnet run --project src/ImageProcessor -- "C:\Photos"
 - `src/ImageProcessor/Analysis/DamageAnalyser.cs` - what is wrong with a damaged picture, the ways of restoring it, and the thorough check for hidden damage
 - `src/ImageProcessor/RestoreDialog.cs` - choosing which damaged pictures to restore and how, with a preview of each
 - `src/ImageProcessor/RestoreProgressDialog.cs` - the damaged file and its restored copy side by side, as each picture is restored
-- `tests/ImageProcessor.GroundTruth` - damages sound photographs in known ways and measures what a rebuild gets back; with `--copies`, measures the duplicate check's closer look on copies, edits and neighbours in time
+- `tests/ImageProcessor.GroundTruth` - damages sound photographs in known ways and measures what a rebuild gets back; with `--copies`, measures the duplicate check's closer look on copies, edits and neighbours in time; with `--blur`, measures the blur check on pictures blurred in known ways; with `--filing`, measures the move of a selection to the upload folder in a folder made for it
 - `src/ImageProcessor/Analysis/DateChecker.cs` - capture-date check: missing, inferred, implausible and misfiled dates, `DateReport` model
 - `src/ImageProcessor/Analysis/LivePhotoDetector.cs` - Live Photo companion clip matching by content identifier, name, duration and Takeout sidecars
 - `src/ImageProcessor/Analysis/LivePhotoIdentifier.cs` - reads the content identifier from a clip's QuickTime metadata and a still's Apple MakerNote
@@ -400,8 +482,8 @@ dotnet run --project src/ImageProcessor -- "C:\Photos"
 - `src/ImageProcessor/Imaging/VideoProbe.cs` - can-it-decode test for a video: one frame through a Media Foundation source reader
 - `src/ImageProcessor/Imaging/VideoDecoder.cs` - video metadata and single-frame extraction via Windows Media Foundation
 - `src/ImageProcessor/Organising/CaptureDate.cs` - capture date from EXIF, Takeout sidecar or Windows properties
-- `src/ImageProcessor/Organising/PhotoOrganiser.cs` - plans and executes the Year\Month move
-- `src/ImageProcessor/OrganiseDialog.cs` - destination and breakdown confirmation
+- `src/ImageProcessor/Organising/PhotoOrganiser.cs` - plans and executes the Year\Month move, of everything listed or of a selection
+- `src/ImageProcessor/OrganiseDialog.cs` - destination and breakdown confirmation, and for a selection the offer to take Live Photo clips along
 - `src/ImageProcessor/AppSettings.cs` - persisted settings (blur threshold, upload folder)
 - `src/ImageProcessor/BlurThresholdDialog.cs` - dialog for adjusting the blur threshold
 

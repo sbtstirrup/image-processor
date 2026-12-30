@@ -22,6 +22,7 @@ public sealed class AnalysisCache
     public const string ContentHash = "sha256.1";
     public const string Quality = "quality.4";
     public const string Sharpness = "sharpness.2";
+    public const string Focus = "focus.1";
     public const string Screenshot = "screenshot.2";
     public const string Readability = "readability.2";
     public const string VideoDuration = "videoDuration.1";

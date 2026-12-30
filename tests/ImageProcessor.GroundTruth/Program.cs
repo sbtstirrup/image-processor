@@ -16,19 +16,28 @@ using SkiaSharp;
 // pictures (see Copies): copies made from each photograph must pass it, and edits of it and
 // its neighbours in time must not.
 //
+// With --blur it measures the blur check (see Blur): pictures made from each photograph with
+// the background blurred must not be called blurry, and ones blurred all over must.
+//
+// With --filing it measures the move of a selection to the upload folder (see Filing): in a
+// folder made from the photographs, every selected file must be filed where the move of
+// everything would file it, and only what was selected may move.
+//
 // Exit code 1 if anything that must never happen did: a rebuilt file that does not read, the
 // sound part changed, or recovered data put in the wrong place without saying it may be.
 
 var inputs = new List<string>();
 int take = int.MaxValue;
 string? save = null, only = null;
-bool copies = false;
+bool copies = false, blur = false, filing = false;
 for (int i = 0; i < args.Length; i++)
 {
     if (args[i] == "--take") take = int.Parse(args[++i]);
     else if (args[i] == "--save") save = args[++i];
     else if (args[i] == "--only") only = args[++i];
     else if (args[i] == "--copies") copies = true;
+    else if (args[i] == "--blur") blur = true;
+    else if (args[i] == "--filing") filing = true;
     else inputs.Add(args[i]);
 }
 if (inputs.Count == 0)
@@ -57,6 +66,14 @@ foreach (string input in inputs)
 if (copies)
 {
     return Copies.Run(files, everything);
+}
+if (blur)
+{
+    return Blur.Run(files);
+}
+if (filing)
+{
+    return Filing.Run(files);
 }
 
 var results = new List<Result>();

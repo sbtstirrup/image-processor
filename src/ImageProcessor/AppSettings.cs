@@ -12,10 +12,14 @@ public sealed class AppSettings
 
     private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
 
-    /// <summary>Images with a sharpness score below this are flagged as blurry.</summary>
-    public double BlurThreshold { get; set; } = BlurDetector.DefaultThreshold;
+    /// <summary>
+    /// Images whose sharpest part is blurred by this much or more are flagged as blurry (see
+    /// <see cref="Focus.Spread"/>). The setting it replaces, a limit on the sharpness of the
+    /// whole frame, was on another scale and is not carried over.
+    /// </summary>
+    public double BlurLimit { get; set; } = BlurDetector.DefaultLimit;
 
-    /// <summary>Root folder that "Move Remaining Files to Upload Folder" sorts files into, by year and month.</summary>
+    /// <summary>Root folder that the moves to the upload folder sort files into, by year and month.</summary>
     public string UploadFolder { get; set; } = @"C:\Photos_Ready_To_Upload";
 
     public static AppSettings Load()
